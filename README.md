@@ -16,7 +16,7 @@ The Pushover provider lets you send push notifications, manage delivery groups, 
 - **Update glance widgets** (`pushover_glances`) – Push short text or numeric data to smartwatch/lock-screen widgets via the Glances API.
 - **List available sounds** (`pushover_sounds`) – Query all notification sounds available to your application.
 - **Validate recipients** (`pushover_validate_user`) – Verify a user or group key and enumerate its registered devices.
-- **Resilient HTTP client** – Bounded retries with exponential backoff on transient HTTP 5xx/429 responses; honors `Retry-After` when present.
+- **Resilient HTTP client** – Bounded retries with exponential backoff on transient HTTP 5xx/429 responses; honors `Retry-After` up to the 8s backoff cap and fails fast with a clear error when the server asks for a longer wait.
 
 ## Requirements
 
