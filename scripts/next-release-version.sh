@@ -35,10 +35,11 @@ if ! git merge-base --is-ancestor "${base_commit}" "${commit}"; then
   exit 1
 fi
 
-changed="$(git log --no-merges --invert-grep --grep='^chore(release): ' \
-    --name-only --format= "${base_commit}..${commit}" \
-  | sort -u \
-  | grep -vE '^(docs/|examples/|\.github/)|\.md$|_test\.go$' || true)"
+# Count both sides of a rename, including a runtime file moved into docs.
+# Let a failed Git read abort the release check before filtering paths.
+files="$(git log --no-merges --invert-grep --grep='^chore(release): ' \
+    --no-renames --name-only --format= "${base_commit}..${commit}")"
+changed="$(printf '%s\n' "$files" | grep -vE '^(docs/|examples/|\.github/)|\.md$|_test\.go$' || true)"
 if [[ -z "${changed}" ]]; then
   echo "only docs, Markdown, .github/, examples/ or Go tests changed since ${base_tag}" >&2
   exit 0
