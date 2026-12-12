@@ -571,11 +571,15 @@ func (c *Client) doPostMultipart(ctx context.Context, path, contentType string, 
 		}
 
 		if isRetryableStatus(resp.StatusCode) {
-			nextDelay = c.retryDelay(attempt, resp.Header)
-			if attempt < maxRetries {
-				continue
+			if attempt >= maxRetries {
+				return fmt.Errorf("pushover API returned HTTP %d after %d attempts", resp.StatusCode, attempt+1)
 			}
-			return fmt.Errorf("pushover API returned HTTP %d after %d attempts", resp.StatusCode, attempt+1)
+			delay, err := c.retryDelay(attempt, resp.StatusCode, resp.Header)
+			if err != nil {
+				return err
+			}
+			nextDelay = delay
+			continue
 		}
 
 		return unmarshalResponse(resp.StatusCode, respBody, out)
@@ -1153,11 +1157,15 @@ func (c *Client) doWithMaxRetries(ctx context.Context, maxRetries int, method, p
 		}
 
 		if isRetryableStatus(resp.StatusCode) {
-			nextDelay = c.retryDelay(attempt, resp.Header)
-			if attempt < maxRetries {
-				continue
+			if attempt >= maxRetries {
+				return fmt.Errorf("pushover API returned HTTP %d after %d attempts", resp.StatusCode, attempt+1)
 			}
-			return fmt.Errorf("pushover API returned HTTP %d after %d attempts", resp.StatusCode, attempt+1)
+			delay, err := c.retryDelay(attempt, resp.StatusCode, resp.Header)
+			if err != nil {
+				return err
+			}
+			nextDelay = delay
+			continue
 		}
 
 		return unmarshalResponse(resp.StatusCode, respBody, out)
@@ -1245,12 +1253,24 @@ func isRetryableStatus(code int) bool {
 // retryDelay returns how long to wait before the next attempt.
 // Prefer Retry-After when present; otherwise exponential backoff from baseDelay.
 // attempt is the zero-based index of the attempt that just failed.
-func (c *Client) retryDelay(attempt int, header http.Header) time.Duration {
-	if d, ok := parseRetryAfter(header.Get("Retry-After")); ok {
-		return d
-	}
-	base := c.baseDelayOrDefault()
+//
+// Retry-After is honored only up to the retry cap (maxDelay). A server that
+// asks for a longer wait gets an error instead: sleeping for minutes or hours
+// would stall plan/apply with no output.
+func (c *Client) retryDelay(attempt, statusCode int, header http.Header) (time.Duration, error) {
 	max := c.maxDelayOrDefault()
+	if d, ok := parseRetryAfter(header.Get("Retry-After")); ok {
+		if d > max {
+			return 0, fmt.Errorf("pushover API returned HTTP %d and asked to retry after %s, longer than the %s retry limit; try again later", statusCode, d.Round(time.Second), max)
+		}
+		return d, nil
+	}
+	return c.backoffDelay(attempt, max), nil
+}
+
+// backoffDelay is exponential backoff from baseDelay, capped at max.
+func (c *Client) backoffDelay(attempt int, max time.Duration) time.Duration {
+	base := c.baseDelayOrDefault()
 	delay := base
 	for i := 0; i < attempt; i++ {
 		if delay >= max {

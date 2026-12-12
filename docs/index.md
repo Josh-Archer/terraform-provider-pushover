@@ -55,7 +55,7 @@ The provider's HTTP client automatically retries **transient** Pushover API fail
 - HTTP **429** (rate limited)
 - HTTP **5xx** (server errors)
 
-Retries are **bounded** (up to 3 retries after the initial attempt) with **exponential backoff** (starting at 500ms, capped at 8s). When the response includes a `Retry-After` header, that value is honored instead of the default backoff.
+Retries are **bounded** (up to 3 retries after the initial attempt) with **exponential backoff** (starting at 500ms, capped at 8s). When the response includes a `Retry-After` header within the 8s cap, that value is honored instead of the default backoff. If `Retry-After` asks for a longer wait (seconds or an HTTP date), the provider stops retrying and fails with an error that names the status and the requested wait, rather than stalling `plan`/`apply`.
 
 Non-retryable client errors (for example HTTP 4xx validation failures) fail immediately without retry.
 
