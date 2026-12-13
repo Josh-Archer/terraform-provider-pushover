@@ -7,6 +7,9 @@ useDefault = true
 
 [[allowlists]]
 description = "Placeholder Pushover user and group keys in Go test fixtures"
+# Without targetRules gitleaks treats a global allowlist path match as enough
+# on its own, which would exempt every test file.
+targetRules = ["generic-api-key"]
 condition = "AND"
 regexTarget = "secret"
 paths = ['''_test\.go$''']
