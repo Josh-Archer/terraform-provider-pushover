@@ -1,0 +1,19 @@
+# Secret Scan configuration (.github/workflows/test.yml, job secret-scan).
+# The default gitleaks rules stay on. Only the exact placeholder keys used by
+# the httptest-backed tests are allowed, and only in Go test files, so a real
+# key anywhere, or any other value in a test, still fails the scan.
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Placeholder Pushover user and group keys in Go test fixtures"
+condition = "AND"
+regexTarget = "secret"
+paths = ['''_test\.go$''']
+regexes = [
+  '''^[ug]test123456789abcdefghijklmnopqrs$''',
+  '''^utest1234567890abcdefghijklmnopqr$''',
+  # Sample user keys from the Pushover API documentation.
+  '''^uQiRzpo4DXghDmr9QzzfQu27cmVRsG$''',
+  '''^sPfjsD2fGzEd9TR52DU31Hv4A61Vvk$''',
+]
