@@ -64,7 +64,9 @@ signs:
       - "${artifact}"
 
 release:
-  replace_existing_artifacts: true
+  # Existing assets are never replaced: a published release must not change
+  # under consumer lock files. scripts/check-release-state.sh decides whether
+  # a run has anything to do.
   extra_files:
     - glob: "terraform-registry-manifest.json"
       name_template: "{{ .ProjectName }}_{{ .Version }}_manifest.json"
