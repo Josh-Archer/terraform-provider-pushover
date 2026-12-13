@@ -493,11 +493,13 @@ goreleaser build --snapshot --clean
 
 Every merge to `main` whose CI (`Tests`) passes is tagged and released automatically by `.github/workflows/auto-release.yml` (next patch version, or next minor for a `type!:` / `BREAKING CHANGE` commit while the major version is 0). Merges that only touch docs, Markdown, `.github/`, `examples/` or Go tests are not released; see `scripts/next-release-version.sh`.
 
-The `release.yml` workflow publishes when a `v*` tag is pushed, including tags created by auto-release. A manual run (`workflow_dispatch`) takes an existing `release_tag`, such as `v0.0.1`. GoReleaser writes the release notes from the commits since the previous tag, leaving out `docs:`, `test:` and `chore:` commits.
+The `release.yml` workflow publishes one tag and is started by auto-release on the tag it has just created. Pushing a `v*` tag by hand does not publish. To run it manually, start it from the tag (`gh workflow run release.yml --ref v0.0.1 -f release_tag=v0.0.1`). GoReleaser writes the release notes from the commits since the previous tag, leaving out `docs:`, `test:` and `chore:` commits.
+
+A published release is never overwritten. Before the signing key is imported, `scripts/check-release-state.sh` looks at the GitHub release for the tag: a complete one makes the run a no-op, a missing one is built, and a partial one (some assets, or a draft with assets) fails the run. To finish a partial release, delete its leftover assets and run the workflow again.
 
 The release assets are generated in Terraform/OpenTofu registry-compatible format (including `terraform-registry-manifest.json`, checksums, and detached checksum signature).
 
-Required GitHub Actions secrets:
+Required GitHub Actions secrets, read by the release job through its `release` environment:
 
 - `GPG_PRIVATE_KEY`: ASCII-armored private key used to sign checksum files.
 - `PASSPHRASE`: Passphrase for `GPG_PRIVATE_KEY` (`GPG_PASSPHRASE` is also supported for backward compatibility).

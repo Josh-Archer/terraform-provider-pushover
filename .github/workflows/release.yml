@@ -1,53 +1,85 @@
 name: Release
 
+# Publishes the signed provider for one tag. auto-release.yml starts this on
+# the tag it has just created. To run it by hand, choose the tag under "Use
+# workflow from" and enter the same tag as release_tag. Pushing a tag does not
+# publish.
 on:
-  push:
-    tags:
-      - "v*"
   workflow_dispatch:
     inputs:
       release_tag:
-        description: "Tag to release (for example v0.0.1)"
+        description: "Tag to release (for example v0.0.1). Run the workflow from this tag."
         required: true
         type: string
 
 permissions:
-  contents: write
+  contents: read
+
+concurrency:
+  group: release-${{ inputs.release_tag }}
+  cancel-in-progress: false
 
 jobs:
   goreleaser:
     name: Build and Release
     runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-latest' || 'uecb-shared' }}
+    # The signing key belongs to this environment. Nothing else in the
+    # workflow can write to the repository.
+    environment: release
+    permissions:
+      contents: write
     steps:
+      - name: Require a run from the release tag
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          set -euo pipefail
+          # The run must use the tag's own workflow and scripts, so the code
+          # that signs is the code that was tagged.
+          if [[ "${GITHUB_REF}" != "refs/tags/${RELEASE_TAG}" ]]; then
+            echo "Run this workflow from tag '${RELEASE_TAG}', not from ${GITHUB_REF}." >&2
+            exit 1
+          fi
+
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
           fetch-tags: true
 
-      - name: Checkout requested tag for manual run
-        if: github.event_name == 'workflow_dispatch'
+      - name: Check release state
+        id: release_state
         env:
-          RELEASE_TAG: ${{ github.event.inputs.release_tag }}
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
         run: |
           set -euo pipefail
-          if [ -z "${RELEASE_TAG}" ]; then
-            echo "workflow_dispatch input release_tag is required."
+          release_json="${RUNNER_TEMP}/release.json"
+          fetch_err="${RUNNER_TEMP}/release-fetch.err"
+          if gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${RELEASE_TAG}" >"${release_json}" 2>"${fetch_err}"; then
+            args=("${RELEASE_TAG}" "${release_json}")
+          elif grep -q "(HTTP 404)" "${fetch_err}"; then
+            args=("${RELEASE_TAG}")
+          else
+            cat "${fetch_err}" >&2
             exit 1
           fi
-          if ! git rev-parse "${RELEASE_TAG}" >/dev/null 2>&1; then
-            echo "Tag '${RELEASE_TAG}' does not exist in this repository."
-            exit 1
+          # A complete release is left alone and the rest of the job is
+          # skipped. A partial one fails here, before the key is imported.
+          state="$(scripts/check-release-state.sh "${args[@]}")"
+          echo "${state}" >> "$GITHUB_OUTPUT"
+          if [[ "${state}" == "published=true" ]]; then
+            echo "Release ${RELEASE_TAG} is already complete. Nothing was built or uploaded." >> "$GITHUB_STEP_SUMMARY"
           fi
-          echo "Manually triggered release from tag: ${RELEASE_TAG}"
-          git checkout --detach "${RELEASE_TAG}"
 
       - name: Set up Go
+        if: steps.release_state.outputs.published != 'true'
         uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version-file: go.mod
           cache: true
 
       - name: Validate signing secrets
+        if: steps.release_state.outputs.published != 'true'
         env:
           GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
           PASSPHRASE: ${{ secrets.PASSPHRASE }}
@@ -63,6 +95,7 @@ jobs:
           fi
 
       - name: Import GPG key
+        if: steps.release_state.outputs.published != 'true'
         id: import_gpg
         uses: crazy-max/ghaction-import-gpg@e89d40939c28e39f97cf32126055eeae86ba74ec # v6
         with:
@@ -70,6 +103,7 @@ jobs:
           passphrase: ${{ secrets.PASSPHRASE != '' && secrets.PASSPHRASE || secrets.GPG_PASSPHRASE }}
 
       - name: Run GoReleaser
+        if: steps.release_state.outputs.published != 'true'
         uses: goreleaser/goreleaser-action@e435ccd777264be153ace6237001ef4d979d3a7a # v6
         with:
           version: latest

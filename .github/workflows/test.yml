@@ -75,6 +75,9 @@ jobs:
       - name: Run go vet
         run: go vet ./...
 
+      - name: Test release scripts
+        run: bash scripts/test-release-state.sh
+
   lifecycle-contract:
     name: Lifecycle Contract (${{ matrix.engine }})
     needs: build
