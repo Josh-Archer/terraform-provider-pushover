@@ -6,7 +6,7 @@ Each case drives the Terraform CLI through `resource.UnitTest` against an `httpt
 
 `TestLifecycleContract` fails when a registered resource has no case, or when a case names a resource that is not registered. `TestLifecycleContractSensitiveSchema` fails when a resource gains or drops a sensitive attribute without an update to the golden list. Older unit tests stay in place.
 
-Live acceptance tests remain gated by `TF_ACC` and `PUSHOVER_API_TOKEN`. Tests that assign license credits also require `PUSHOVER_ALLOW_PAID_TESTS=1`. Those tests are not part of this suite.
+Live acceptance tests require `TF_ACC=1`, `PUSHOVER_API_TOKEN`, and `PUSHOVER_USER_KEY` (and fail rather than skip when `TF_ACC=1` is set without credentials). Tests that assign license credits also require `PUSHOVER_ALLOW_PAID_TESTS=1`. Those tests are not part of this suite.
 
 ## How to run
 
