@@ -28,8 +28,8 @@ The Pushover provider lets you send push notifications, manage delivery groups, 
 
 ## Quick Start
 
-The provider is published on the [OpenTofu registry](https://registry.opentofu.org/providers/josh-archer/pushover/latest)
-(latest: `v0.0.3`). It is not yet published on `registry.terraform.io`
+The provider is published on the [OpenTofu registry](https://registry.opentofu.org/providers/josh-archer/pushover/latest).
+It is not yet published on `registry.terraform.io`
 (manual namespace step, see [#51](https://github.com/Josh-Archer/terraform-provider-pushover/issues/51)),
 so Terraform configurations must use the explicit OpenTofu registry hostname below.
 

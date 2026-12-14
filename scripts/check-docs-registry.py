@@ -7,7 +7,9 @@ Checks README.md, docs/index.md, and examples/provider/main.tf:
   * a short `josh-archer/pushover` source only resolves on OpenTofu by default,
     so any file using it must also document the explicit
     `registry.opentofu.org/josh-archer/pushover` hostname for Terraform users;
-  * the stale `~> 1.0` constraint is rejected while only 0.x is published.
+  * the stale `~> 1.0` constraint is rejected while only 0.x is published;
+  * a hard-coded "latest: vX.Y.Z" note is rejected, because it goes stale on
+    the next release (the registry link already shows the latest version).
 
 Read-only: only GETs the public registry versions APIs. stdlib only.
 """
@@ -66,12 +68,18 @@ def main():
     pair_re = re.compile(
         r"source\s*=\s*\"([^\"]+)\"\s*\n\s*version\s*=\s*\"([^\"]+)\"", re.MULTILINE
     )
+    latest_re = re.compile(r"latest:\s*`?v?\d+\.\d+\.\d+`?", re.IGNORECASE)
     for path in FILES:
         try:
             text = open(path).read()
         except FileNotFoundError:
             failures.append(f"{path}: file missing")
             continue
+        for stale in latest_re.findall(text):
+            failures.append(
+                f"{path}: hard-coded {stale!r} goes stale on every release; "
+                f"link to the registry instead"
+            )
         pairs = pair_re.findall(text)
         if "pushover" not in text.lower():
             continue
