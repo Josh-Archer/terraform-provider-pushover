@@ -78,6 +78,58 @@ jobs:
       - name: Test release scripts
         run: bash scripts/test-release-state.sh
 
+      - name: Test vulnerability report script
+        run: bash scripts/test-vulnerability-report.sh
+
+  vulnerability-scan:
+    name: Vulnerability Scan
+    needs: build
+    runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-latest' || 'uecb-shared' }}
+    timeout-minutes: 10
+    env:
+      GOTOOLCHAIN: local
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Run govulncheck
+        # Auto release only runs after this workflow succeeds, so a release is
+        # never built from a toolchain or dependency with a known reachable
+        # vulnerability. The scan must use the toolchain the release uses.
+        run: |
+          set -euo pipefail
+          test "$(go env GOVERSION)" = "go$(awk '$1 == "go" { print $2; exit }' go.mod)"
+          go run golang.org/x/vuln/cmd/govulncheck@v1.6.0 ./...
+
+  secret-scan:
+    name: Secret Scan
+    runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-latest' || 'uecb-shared' }}
+    timeout-minutes: 10
+    steps:
+      - name: Check out complete history
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Scan committed content for secrets
+        # Every commit reachable from any fetched ref, not just the tip.
+        # Allowed test placeholders are listed in .gitleaks.toml.
+        run: go run github.com/zricethezav/gitleaks/v8@v8.30.1 git --redact --verbose --log-opts=--all
+
   lifecycle-contract:
     name: Lifecycle Contract (${{ matrix.engine }})
     needs: build
