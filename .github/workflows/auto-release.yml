@@ -33,6 +33,7 @@ jobs:
       contents: write
       actions: write
     steps:
+      # Keeps the default persisted credentials: the Tag step pushes with them.
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: ${{ github.event.workflow_run.head_sha }}
