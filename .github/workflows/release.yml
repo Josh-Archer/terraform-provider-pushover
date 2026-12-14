@@ -105,7 +105,7 @@ jobs:
 
       - name: Run GoReleaser
         if: steps.release_state.outputs.published != 'true'
-        uses: goreleaser/goreleaser-action@e435ccd777264be153ace6237001ef4d979d3a7a # v6
+        uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
         with:
           # Exact version: `latest` would run unreviewed code next to the
           # imported signing key (#56). Bump deliberately.
