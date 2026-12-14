@@ -590,6 +590,37 @@ func TestTeamUserResource_Create_AlreadyOnTeamReadsListing(t *testing.T) {
 	if got.UserID.ValueString() != "user-id-1" {
 		t.Fatalf("user id: %q", got.UserID.ValueString())
 	}
+	warnings := resp.Diagnostics.Warnings()
+	if len(warnings) != 1 || warnings[0].Summary() != "Adopted existing team member" {
+		t.Fatalf("expected one adoption warning, got %v", resp.Diagnostics)
+	}
+	for _, want := range []string{"ada@example.com", "remove that user from the team", "terraform import"} {
+		if !strings.Contains(warnings[0].Detail(), want) {
+			t.Errorf("warning detail %q does not mention %q", warnings[0].Detail(), want)
+		}
+	}
+}
+
+func TestTeamUserResource_Create_NewMemberHasNoAdoptionWarning(t *testing.T) {
+	t.Parallel()
+
+	res := newTeamUserResource(t, func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/teams/add_user.json":
+			writeTeamJSON(w, http.StatusOK, `{"status":1,"request":"req-add"}`)
+		case r.Method == http.MethodGet && r.URL.Path == "/teams.json":
+			writeTeamJSON(w, http.StatusOK, `{"status":1,"request":"req-list","name":"ops","users":[{"id":"user-id-1","email":"ada@example.com"}]}`)
+		default:
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+		}
+	})
+	sch := teamUserSchema(t)
+	plan := tfsdk.Plan{Schema: sch, Raw: teamUserObject(t, sch, nil)}
+	resp := resource.CreateResponse{State: tfsdk.State{Schema: sch}}
+	res.Create(context.Background(), resource.CreateRequest{Plan: plan}, &resp)
+	if len(resp.Diagnostics) != 0 {
+		t.Fatalf("expected no diagnostics, got %v", resp.Diagnostics)
+	}
 }
 
 func TestTeamUserResource_Create_ListingMissKeepsProvisionalID(t *testing.T) {

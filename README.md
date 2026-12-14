@@ -16,7 +16,7 @@ The Pushover provider lets you send push notifications, manage delivery groups, 
 - **Update glance widgets** (`pushover_glances`) – Push short text or numeric data to smartwatch/lock-screen widgets via the Glances API.
 - **List available sounds** (`pushover_sounds`) – Query all notification sounds available to your application.
 - **Validate recipients** (`pushover_validate_user`) – Verify a user or group key and enumerate its registered devices.
-- **Resilient HTTP client** – Bounded retries with exponential backoff on transient HTTP 5xx/429 responses; honors `Retry-After` up to the 8s backoff cap and fails fast with a clear error when the server asks for a longer wait.
+- **Resilient HTTP client** – Every request has a 30s per-attempt timeout. Transient HTTP 5xx responses are retried up to 3 times, waiting at least 5s as Pushover asks (5s, 8s, 8s); `Retry-After` is honored up to the 8s cap, and a longer requested wait fails fast with a clear error. HTTP 429 (application message quota exhausted) is never retried. Emergency (priority 2) messages are never re-sent, so a server error cannot create a second, untracked emergency receipt.
 
 ## Requirements
 
