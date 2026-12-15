@@ -626,8 +626,14 @@ func (c *Client) CancelReceiptWithToken(ctx context.Context, receipt, token stri
 }
 
 // GetSounds returns the list of available Pushover sounds, sorted by key.
-func (c *Client) GetSounds(ctx context.Context) ([]Sound, error) {
-	path := fmt.Sprintf("/sounds.json?token=%s", url.QueryEscape(c.token))
+// The list includes custom sounds uploaded to the account that owns the token,
+// so an optional token overrides the client's default token.
+func (c *Client) GetSounds(ctx context.Context, token ...string) ([]Sound, error) {
+	tok := c.token
+	if len(token) > 0 && token[0] != "" {
+		tok = token[0]
+	}
+	path := fmt.Sprintf("/sounds.json?token=%s", url.QueryEscape(tok))
 	var resp SoundsResponse
 	if err := c.doGet(ctx, path, &resp); err != nil {
 		return nil, err

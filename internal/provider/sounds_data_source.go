@@ -30,9 +30,10 @@ type SoundsDataSource struct {
 
 // SoundsDataSourceModel describes the data source data model.
 type SoundsDataSourceModel struct {
-	Sounds types.Map    `tfsdk:"sounds"`
-	Keys   types.List   `tfsdk:"keys"`
-	ID     types.String `tfsdk:"id"`
+	APIToken types.String `tfsdk:"api_token"`
+	Sounds   types.Map    `tfsdk:"sounds"`
+	Keys     types.List   `tfsdk:"keys"`
+	ID       types.String `tfsdk:"id"`
 }
 
 func (d *SoundsDataSource) Metadata(_ context.Context, req datasource.MetadataRequest, resp *datasource.MetadataResponse) {
@@ -47,6 +48,12 @@ func (d *SoundsDataSource) Schema(_ context.Context, _ datasource.SchemaRequest,
 			"id": schema.StringAttribute{
 				MarkdownDescription: "Placeholder identifier.",
 				Computed:            true,
+			},
+			"api_token": schema.StringAttribute{
+				MarkdownDescription: "Override the provider-level API token for this query. " +
+					"The returned list includes custom sounds uploaded to the account that owns this token.",
+				Optional:  true,
+				Sensitive: true,
 			},
 			"sounds": schema.MapAttribute{
 				MarkdownDescription: "A map of sound key to human-readable sound name.",
@@ -77,8 +84,19 @@ func (d *SoundsDataSource) Configure(_ context.Context, req datasource.Configure
 	d.client = client
 }
 
-func (d *SoundsDataSource) Read(ctx context.Context, _ datasource.ReadRequest, resp *datasource.ReadResponse) {
-	sounds, err := d.client.GetSounds(ctx)
+func (d *SoundsDataSource) Read(ctx context.Context, req datasource.ReadRequest, resp *datasource.ReadResponse) {
+	var config SoundsDataSourceModel
+	resp.Diagnostics.Append(req.Config.Get(ctx, &config)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
+	var token []string
+	if !config.APIToken.IsNull() && !config.APIToken.IsUnknown() && config.APIToken.ValueString() != "" {
+		token = append(token, config.APIToken.ValueString())
+	}
+
+	sounds, err := d.client.GetSounds(ctx, token...)
 	if err != nil {
 		resp.Diagnostics.AddError("Failed to fetch Pushover sounds", err.Error())
 		return
@@ -107,9 +125,10 @@ func (d *SoundsDataSource) Read(ctx context.Context, _ datasource.ReadRequest, r
 	}
 
 	state := SoundsDataSourceModel{
-		Sounds: soundsTF,
-		Keys:   keysTF,
-		ID:     types.StringValue("sounds"),
+		APIToken: config.APIToken,
+		Sounds:   soundsTF,
+		Keys:     keysTF,
+		ID:       types.StringValue("sounds"),
 	}
 	resp.Diagnostics.Append(resp.State.Set(ctx, &state)...)
 }

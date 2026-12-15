@@ -42,3 +42,15 @@ resource "pushover_message" "magic_sound" {
   message  = "Notification with the 'magic' sound."
   sound    = contains(data.pushover_sounds.all.keys, "magic") ? "magic" : "pushover"
 }
+
+# Sounds for another application token. Custom sounds come from the account
+# that owns the token, so query with the same token the message uses.
+variable "team_app_token" {
+  type      = string
+  sensitive = true
+  default   = null
+}
+
+data "pushover_sounds" "team" {
+  api_token = var.team_app_token
+}
