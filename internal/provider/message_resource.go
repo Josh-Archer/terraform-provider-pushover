@@ -10,6 +10,7 @@ import (
 	"github.com/Josh-Archer/terraform-provider-pushover/internal/pushover"
 	"github.com/hashicorp/terraform-plugin-framework-validators/int64validator"
 	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
+	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/booldefault"
@@ -23,7 +24,10 @@ import (
 )
 
 // Ensure provider defined types fully satisfy framework interfaces.
-var _ resource.Resource = &MessageResource{}
+var (
+	_ resource.Resource                   = &MessageResource{}
+	_ resource.ResourceWithValidateConfig = &MessageResource{}
+)
 
 // NewMessageResource creates a new message resource.
 func NewMessageResource() resource.Resource {
@@ -181,7 +185,7 @@ func (r *MessageResource) Schema(_ context.Context, _ resource.SchemaRequest, re
 				},
 			},
 			"monospace": schema.BoolAttribute{
-				MarkdownDescription: "Set to `true` to display the message in a monospace font. Forces replacement.",
+				MarkdownDescription: "Set to `true` to display the message in a monospace font. Cannot be combined with `html = true`. Forces replacement.",
 				Optional:            true,
 				PlanModifiers: []planmodifier.Bool{
 					boolplanmodifier.RequiresReplace(),
@@ -297,6 +301,72 @@ func (r *MessageResource) Configure(_ context.Context, req resource.ConfigureReq
 	r.client = client
 }
 
+// ValidateConfig enforces cross-attribute rules at validate/plan time so that a
+// configuration which can never be sent fails before any resource is applied.
+// Values that are unknown during planning are skipped; Create keeps the same
+// checks as a backstop.
+func (r *MessageResource) ValidateConfig(ctx context.Context, req resource.ValidateConfigRequest, resp *resource.ValidateConfigResponse) {
+	var data MessageResourceModel
+	resp.Diagnostics.Append(req.Config.Get(ctx, &data)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
+	priorityKnown := !data.Priority.IsUnknown()
+	isEmergency := priorityKnown && !data.Priority.IsNull() && data.Priority.ValueInt64() == 2
+
+	if isEmergency {
+		if data.Retry.IsNull() {
+			resp.Diagnostics.AddAttributeError(path.Root("retry"), "Missing Emergency Fields",
+				"When priority is 2 (emergency), both retry and expire must be set.")
+		}
+		if data.Expire.IsNull() {
+			resp.Diagnostics.AddAttributeError(path.Root("expire"), "Missing Emergency Fields",
+				"When priority is 2 (emergency), both retry and expire must be set.")
+		}
+	} else if priorityKnown {
+		emergencyOnly := []struct {
+			name string
+			set  bool
+		}{
+			{"retry", !data.Retry.IsNull()},
+			{"expire", !data.Expire.IsNull()},
+			{"callback", !data.Callback.IsNull()},
+		}
+		for _, attr := range emergencyOnly {
+			if attr.set {
+				resp.Diagnostics.AddAttributeWarning(path.Root(attr.name), "Attribute Ignored",
+					fmt.Sprintf("%s only applies to emergency messages (priority = 2) and is not sent to Pushover for this message.", attr.name))
+			}
+		}
+	}
+
+	if isKnownTrue(data.HTML) && isKnownTrue(data.Monospace) {
+		resp.Diagnostics.AddAttributeError(path.Root("monospace"), "Conflicting Attributes",
+			"html and monospace cannot both be true; the Pushover API accepts only one message format.")
+	}
+
+	attachmentSet := !data.Attachment.IsNull()
+	base64Set := !data.AttachmentBase64.IsNull()
+	typeSet := !data.AttachmentType.IsNull()
+	if attachmentSet && base64Set {
+		resp.Diagnostics.AddAttributeError(path.Root("attachment_base64"), "Conflicting Attributes",
+			"Only one of attachment or attachment_base64 may be specified.")
+	}
+	if typeSet && !attachmentSet && !base64Set {
+		resp.Diagnostics.AddAttributeError(path.Root("attachment_type"), "Invalid Attachment Configuration",
+			"attachment_type requires either attachment or attachment_base64 to be set.")
+	}
+	if base64Set && !typeSet {
+		resp.Diagnostics.AddAttributeError(path.Root("attachment_type"), "Invalid Attachment Configuration",
+			"attachment_type is required when attachment_base64 is set.")
+	}
+}
+
+func isKnownTrue(v types.Bool) bool {
+	return !v.IsNull() && !v.IsUnknown() && v.ValueBool()
+}
+
 func (r *MessageResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
 	var data MessageResourceModel
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &data)...)
@@ -337,6 +407,13 @@ func (r *MessageResource) Create(ctx context.Context, req resource.CreateRequest
 	}
 	if !data.Monospace.IsNull() && data.Monospace.ValueBool() {
 		msgReq.Monospace = 1
+	}
+	if msgReq.HTML == 1 && msgReq.Monospace == 1 {
+		resp.Diagnostics.AddError(
+			"Conflicting Attributes",
+			"html and monospace cannot both be true; the Pushover API accepts only one message format.",
+		)
+		return
 	}
 	if !data.TTL.IsNull() {
 		msgReq.TTL = int(data.TTL.ValueInt64())
