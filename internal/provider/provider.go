@@ -7,10 +7,12 @@ import (
 	"context"
 	"net/http"
 	"os"
+	"strings"
 
 	"github.com/Josh-Archer/terraform-provider-pushover/internal/pushover"
 	"github.com/hashicorp/terraform-plugin-framework/datasource"
 	"github.com/hashicorp/terraform-plugin-framework/function"
+	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/provider"
 	"github.com/hashicorp/terraform-plugin-framework/provider/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
@@ -68,13 +70,29 @@ func (p *PushoverProvider) Configure(ctx context.Context, req provider.Configure
 		return
 	}
 
+	// An unknown api_token (e.g. sourced from a resource that is not applied
+	// yet) must never fall back to PUSHOVER_API_TOKEN: that would silently run
+	// plan-time reads against whatever application the environment points at.
+	if data.APIToken.IsUnknown() {
+		resp.Diagnostics.AddAttributeError(
+			path.Root("api_token"),
+			"Unknown Pushover API Token",
+			"The provider cannot create the Pushover API client because the api_token value is unknown "+
+				"until apply. Apply the resource that produces the token first (for example with -target), "+
+				"set api_token to a value known at plan time, or remove api_token and use the "+
+				"PUSHOVER_API_TOKEN environment variable.",
+		)
+		return
+	}
+
 	apiToken := os.Getenv("PUSHOVER_API_TOKEN")
-	if !data.APIToken.IsNull() && !data.APIToken.IsUnknown() {
+	if !data.APIToken.IsNull() {
 		apiToken = data.APIToken.ValueString()
 	}
 
-	if apiToken == "" {
-		resp.Diagnostics.AddError(
+	if strings.TrimSpace(apiToken) == "" {
+		resp.Diagnostics.AddAttributeError(
+			path.Root("api_token"),
 			"Missing API Token",
 			"The provider requires a Pushover application API token. "+
 				"Set the api_token attribute or the PUSHOVER_API_TOKEN environment variable.",
