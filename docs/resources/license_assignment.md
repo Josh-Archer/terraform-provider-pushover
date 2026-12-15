@@ -15,7 +15,8 @@ Before using this resource, purchase license credits for your application in the
 
 - **Spends 1 credit on create:** Creating this resource permanently deducts **one pre-paid license credit** from your Pushover application's balance.
 - **Non-refundable and irreversible:** Purchased license credits are non-refundable. Once a license is assigned to a Pushover user account or pending email address, it **cannot be revoked or reassigned** to another user.
-- **Replacement spends another credit:** Changing `user_key`, `email`, `os`, or `api_token` forces replacement (`RequiresReplace`), which makes a new `POST /1/licenses/assign.json` call and consumes an additional license credit.
+- **Replacement spends another credit:** Changing `user_key`, `email`, or `os` forces replacement (`RequiresReplace`), which makes a new `POST /1/licenses/assign.json` call and consumes an additional license credit.
+- **Token rotation is free:** Changing only `api_token` is an in-place update. It makes no API call and spends no credit.
 - **No network call during plan or refresh:** Assignment only runs in `Create` during `terraform apply`. `Read` makes no network call so `terraform plan` and `terraform refresh` never assign credits or trigger drift replacements.
 - **Destroy is a state-only no-op with warning:** Because Pushover has no API to revoke or refund an assigned license, destroying this resource makes no API call, removes the resource from Terraform state only, and emits a warning diagnostic.
 - **Never automatically retried:** Per Pushover's Licensing API guidance, failed assignment calls are never automatically retried so transient errors cannot consume multiple credits.
@@ -59,7 +60,7 @@ resource "pushover_license_assignment" "bob_ios" {
 - `user_key` (String) — Pushover user key of the recipient. Exactly one of `user_key` or `email` must be set. **(Forces replacement — consumes another credit)**
 - `email` (String) — Email address of the recipient. If the user has not yet registered a Pushover account with this email, the license credit is immediately deducted and held as pending until they sign up. Exactly one of `user_key` or `email` must be set. **(Forces replacement — consumes another credit)**
 - `os` (String) — Optional platform restriction: `Android`, `iOS`, or `Desktop`. When omitted, the license applies to the first unlicensed platform on which the user registers a device. **(Forces replacement — consumes another credit)**
-- `api_token` (String, Sensitive) — Override the provider-level Pushover application API token. The token must belong to the application that owns the pre-paid license credits. **(Forces replacement — consumes another credit)**
+- `api_token` (String, Sensitive) — Override the provider-level Pushover application API token. The token must belong to the application that owns the pre-paid license credits. Changing it is an in-place update: no API call is made and no credit is spent.
 
 ### Read-Only
 
