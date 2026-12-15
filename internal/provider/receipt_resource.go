@@ -88,12 +88,14 @@ func (r *ReceiptResource) Schema(_ context.Context, _ resource.SchemaRequest, re
 			},
 			"api_token": schema.StringAttribute{
 				MarkdownDescription: "Override the provider-level Pushover application API token. " +
-					"Must match the API token of the application that sent the emergency message. Forces replacement.",
+					"Must match the API token of the application that sent the emergency message. " +
+					"Changing it updates the resource in place: the receipt is re-read with the new token, " +
+					"and the emergency notification is never cancelled.",
 				Optional:  true,
 				Sensitive: true,
-				PlanModifiers: []planmodifier.String{
-					stringplanmodifier.RequiresReplace(),
-				},
+				// No RequiresReplace: the token only authenticates receipts API calls.
+				// Replacing would run Delete, which cancels the live emergency
+				// notification when cancel_on_destroy is true.
 			},
 			"cancel_on_destroy": schema.BoolAttribute{
 				MarkdownDescription: "When `true` (default), destroying this resource cancels the outstanding emergency " +
@@ -294,6 +296,10 @@ func (r *ReceiptResource) Delete(ctx context.Context, req resource.DeleteRequest
 // ImportState supports importing an existing receipt by its receipt token.
 func (r *ReceiptResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
 	resource.ImportStatePassthroughID(ctx, path.Root("receipt"), req, resp)
+	// Import cannot read cancel_on_destroy from Pushover. Store the schema
+	// default (also what Delete assumes for null) so the first plan after
+	// import is empty instead of an in-place update.
+	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("cancel_on_destroy"), true)...)
 }
 
 func (r *ReceiptResource) refreshReceipt(ctx context.Context, data *ReceiptResourceModel) error {

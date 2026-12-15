@@ -79,7 +79,7 @@ resource "pushover_receipt" "incident" {
 
 ### Optional
 
-- `api_token` (String, Sensitive) — Override the provider-level API token. Must match the API token of the application that sent the emergency message. **(Forces replacement)**
+- `api_token` (String, Sensitive) — Override the provider-level API token. Must match the API token of the application that sent the emergency message. Changing it is an in-place update: the receipt is re-read with the new token and is never cancelled.
 - `cancel_on_destroy` (Boolean) — When `true` (default), destroying this resource cancels outstanding emergency retries via the Pushover cancel API. Set to `false` to drop tracking without cancelling.
 
 ### Read-Only
