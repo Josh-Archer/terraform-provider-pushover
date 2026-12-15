@@ -20,6 +20,7 @@ import (
 	fwresource "github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
+	"github.com/hashicorp/terraform-plugin-testing/plancheck"
 
 	"github.com/Josh-Archer/terraform-provider-pushover/internal/provider"
 )
@@ -40,13 +41,14 @@ import (
 // must fail, and a no-op read must not invent a diff.
 
 const (
-	lifecycleAppToken  = "lifecycle-test-token"
-	lifecycleUserKey   = "uLifecycleUser00000000000001"
-	lifecycleGroupKey  = "gLifecycle"
-	lifecycleTeamToken = "team-token-lifecycle"
-	lifecycleReceipt   = "rcpt-lifecycle"
-	lifecycleSubKey    = "uSubLifecycle000000000000000001"
-	lifecycleTeamUser  = "uAdaLovelace000000000000000001"
+	lifecycleAppToken      = "lifecycle-test-token"
+	lifecycleOverrideToken = "lifecycle-override-token"
+	lifecycleUserKey       = "uLifecycleUser00000000000001"
+	lifecycleGroupKey      = "gLifecycle"
+	lifecycleTeamToken     = "team-token-lifecycle"
+	lifecycleReceipt       = "rcpt-lifecycle"
+	lifecycleSubKey        = "uSubLifecycle000000000000000001"
+	lifecycleTeamUser      = "uAdaLovelace000000000000000001"
 )
 
 const lifecycleProviderHCL = `
@@ -90,8 +92,8 @@ func TestLifecycleContract(t *testing.T) {
 func TestLifecycleContractSensitiveSchema(t *testing.T) {
 	want := map[string][]string{
 		"pushover_glances":                 {"api_token"},
-		"pushover_group":                   nil,
-		"pushover_group_user":              nil,
+		"pushover_group":                   {"api_token"},
+		"pushover_group_user":              {"api_token"},
 		"pushover_license_assignment":      {"api_token"},
 		"pushover_message":                 {"api_token"},
 		"pushover_receipt":                 {"api_token"},
@@ -288,6 +290,7 @@ func testLifecycleGroup(t *testing.T) {
 	var mu sync.Mutex
 	name := "Ops"
 	var renames int
+	var lastGetToken string
 	handler := func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodPost && r.URL.Path == "/groups/"+lifecycleGroupKey+"/rename.json":
@@ -298,11 +301,13 @@ func testLifecycleGroup(t *testing.T) {
 			renames++
 			writeAPI(w, `{"status":1,"request":"req-rename"}`)
 		case r.Method == http.MethodGet && r.URL.Path == "/groups/"+lifecycleGroupKey+".json":
-			if r.URL.Query().Get("token") != lifecycleAppToken {
-				t.Errorf("group token = %q", r.URL.Query().Get("token"))
+			tok := r.URL.Query().Get("token")
+			if tok != lifecycleAppToken && tok != lifecycleOverrideToken {
+				t.Errorf("group token = %q", tok)
 			}
 			mu.Lock()
 			current := name
+			lastGetToken = tok
 			mu.Unlock()
 			writeAPI(w, `{"status":1,"request":"req-group","name":"`+current+`","users":[]}`)
 		default:
@@ -315,6 +320,13 @@ func testLifecycleGroup(t *testing.T) {
 resource "pushover_group" "ops" {
   group_key = "` + lifecycleGroupKey + `"
   name      = "Ops"
+}
+`
+	cfgOverride := lifecycleProviderHCL + `
+resource "pushover_group" "ops" {
+  group_key = "` + lifecycleGroupKey + `"
+  name      = "Ops"
+  api_token = "` + lifecycleOverrideToken + `"
 }
 `
 	runLifecycle(t, handler, []resource.TestStep{
@@ -351,9 +363,27 @@ resource "pushover_group" "ops" {
 			Config: cfg,
 			Check:  resource.TestCheckResourceAttr("pushover_group.ops", "name", "Ops"),
 		},
+		{
+			// Adding a per-resource api_token updates in place and makes no
+			// rename call; later reads use the override token.
+			Config: cfgOverride,
+			ConfigPlanChecks: resource.ConfigPlanChecks{
+				PreApply: []plancheck.PlanCheck{
+					plancheck.ExpectResourceAction("pushover_group.ops", plancheck.ResourceActionUpdate),
+				},
+			},
+		},
+		{
+			Config:             cfgOverride,
+			PlanOnly:           true,
+			ExpectNonEmptyPlan: false,
+		},
 	})
 	if renames != 2 {
-		t.Fatalf("rename calls = %d, want 2 (create and drift repair)", renames)
+		t.Fatalf("rename calls = %d, want 2 (create and drift repair; api_token change must not rename)", renames)
+	}
+	if lastGetToken != lifecycleOverrideToken {
+		t.Fatalf("last group read token = %q, want the api_token override", lastGetToken)
 	}
 }
 
@@ -362,6 +392,7 @@ func testLifecycleGroupUser(t *testing.T) {
 	var mu sync.Mutex
 	memo := "on call"
 	var adds, deletes int
+	var lastGetToken, deleteToken string
 	handler := func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodPost && r.URL.Path == "/groups/"+lifecycleGroupKey+"/add_user.json":
@@ -375,18 +406,25 @@ func testLifecycleGroupUser(t *testing.T) {
 			adds++
 			writeAPI(w, `{"status":1,"request":"req-add-user"}`)
 		case r.Method == http.MethodGet && r.URL.Path == "/groups/"+lifecycleGroupKey+".json":
-			if r.URL.Query().Get("token") != lifecycleAppToken {
-				t.Errorf("group token = %q", r.URL.Query().Get("token"))
+			tok := r.URL.Query().Get("token")
+			if tok != lifecycleAppToken && tok != lifecycleOverrideToken {
+				t.Errorf("group token = %q", tok)
 			}
 			mu.Lock()
 			current := memo
+			lastGetToken = tok
 			mu.Unlock()
 			writeAPI(w, `{"status":1,"request":"req-group","name":"Ops","users":[{"user":"`+lifecycleUserKey+`","device":"","memo":"`+current+`","disabled":false}]}`)
 		case r.Method == http.MethodPost && r.URL.Path == "/groups/"+lifecycleGroupKey+"/delete_user.json":
-			mustFormToken(t, r, lifecycleAppToken)
+			if err := r.ParseForm(); err != nil {
+				t.Errorf("ParseForm: %v", err)
+			}
 			if r.FormValue("user") != lifecycleUserKey {
 				t.Errorf("delete_user user = %q", r.FormValue("user"))
 			}
+			mu.Lock()
+			deleteToken = r.FormValue("token")
+			mu.Unlock()
 			deletes++
 			writeAPI(w, `{"status":1,"request":"req-delete-user"}`)
 		default:
@@ -400,6 +438,14 @@ resource "pushover_group_user" "member" {
   group_key = "` + lifecycleGroupKey + `"
   user_key  = "` + lifecycleUserKey + `"
   memo      = "on call"
+}
+`
+	cfgOverride := lifecycleProviderHCL + `
+resource "pushover_group_user" "member" {
+  group_key = "` + lifecycleGroupKey + `"
+  user_key  = "` + lifecycleUserKey + `"
+  memo      = "on call"
+  api_token = "` + lifecycleOverrideToken + `"
 }
 `
 	runLifecycle(t, handler, []resource.TestStep{
@@ -436,12 +482,33 @@ resource "pushover_group_user" "member" {
 			Config: cfg,
 			Check:  resource.TestCheckResourceAttr("pushover_group_user.member", "memo", "on call"),
 		},
+		{
+			// Adding a per-resource api_token updates in place: the membership
+			// is not removed and re-added.
+			Config: cfgOverride,
+			ConfigPlanChecks: resource.ConfigPlanChecks{
+				PreApply: []plancheck.PlanCheck{
+					plancheck.ExpectResourceAction("pushover_group_user.member", plancheck.ResourceActionUpdate),
+				},
+			},
+		},
+		{
+			Config:             cfgOverride,
+			PlanOnly:           true,
+			ExpectNonEmptyPlan: false,
+		},
 	})
 	if adds != 2 {
-		t.Fatalf("add_user calls = %d, want 2 (create and memo repair)", adds)
+		t.Fatalf("add_user calls = %d, want 2 (create and memo repair; api_token change must not re-add)", adds)
 	}
 	if deletes != 1 {
 		t.Fatalf("delete_user calls = %d, want 1", deletes)
+	}
+	if lastGetToken != lifecycleOverrideToken {
+		t.Fatalf("last group read token = %q, want the api_token override", lastGetToken)
+	}
+	if deleteToken != lifecycleOverrideToken {
+		t.Fatalf("delete_user token = %q, want the api_token override", deleteToken)
 	}
 }
 

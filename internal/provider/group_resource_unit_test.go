@@ -119,8 +119,9 @@ func groupResourceState(t *testing.T, resourceSchema schema.Schema, groupKey, na
 
 func groupResourceRaw(groupKey, name string) tftypes.Value {
 	return tftypes.NewValue(tftypes.Object{AttributeTypes: map[string]tftypes.Type{
-		"id": tftypes.String, "group_key": tftypes.String, "name": tftypes.String,
+		"id": tftypes.String, "group_key": tftypes.String, "name": tftypes.String, "api_token": tftypes.String,
 	}}, map[string]tftypes.Value{
+		"api_token": tftypes.NewValue(tftypes.String, nil),
 		"id":        tftypes.NewValue(tftypes.String, groupKey),
 		"group_key": tftypes.NewValue(tftypes.String, groupKey),
 		"name":      tftypes.NewValue(tftypes.String, name),
