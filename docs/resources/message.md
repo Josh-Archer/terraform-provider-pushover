@@ -218,11 +218,11 @@ resource "pushover_message" "with_base64_image" {
 - `cancel_on_destroy` (Boolean) — Cancel emergency retries when this resource is destroyed. Defaults to `false`; changing this setting does not resend the message.
 - `device` (String) — Deliver only to this named device, instead of all of the user's devices. **(Forces replacement)**
 - `expire` (Number) — For emergency priority: stop re-sending after this many seconds. Range: 1–10800. **(Forces replacement)**
-- `html` (Boolean) — Enable HTML formatting in the message body. **(Forces replacement)**
+- `html` (Boolean) — Enable HTML formatting in the message body. Cannot be `true` together with `monospace`. **(Forces replacement)**
 - `idempotency_key` (String) — Opaque key that forces replacement when changed. Combine with `lifecycle.ignore_changes` on content attributes so only intentional key updates re-send. Not sent to the API. **(Forces replacement)**
-- `monospace` (Boolean) — Display the message in a monospace font. **(Forces replacement)**
+- `monospace` (Boolean) — Display the message in a monospace font. Cannot be `true` together with `html`. **(Forces replacement)**
 - `priority` (Number) — Message priority. One of: `-2` (lowest), `-1` (low), `0` (normal, default), `1` (high), `2` (emergency). **(Forces replacement)**
-- `retry` (Number) — For emergency priority: resend interval in seconds. Minimum: 30. **(Forces replacement)**
+- `retry` (Number) — For emergency priority: resend interval in seconds. Minimum: 30. `retry` and `expire` are required when `priority = 2` (checked by `terraform validate`/`plan`). With any other priority, `retry`, `expire` and `callback` are ignored and produce a plan warning. **(Forces replacement)**
 - `sound` (String) — Notification sound key. Use the `pushover_sounds` data source to list valid values. **(Forces replacement)**
 - `timestamp` (Number) — Unix timestamp to display instead of the receipt time. **(Forces replacement)**
 - `title` (String) — Message title (≤ 250 characters). Defaults to the application name. **(Forces replacement)**

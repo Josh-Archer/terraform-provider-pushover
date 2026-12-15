@@ -20,7 +20,10 @@ import (
 )
 
 // Ensure provider defined types fully satisfy framework interfaces.
-var _ resource.Resource = &GlancesResource{}
+var (
+	_ resource.Resource                   = &GlancesResource{}
+	_ resource.ResourceWithValidateConfig = &GlancesResource{}
+)
 
 // NewGlancesResource creates a new glances resource.
 func NewGlancesResource() resource.Resource {
@@ -151,6 +154,22 @@ func (r *GlancesResource) Configure(_ context.Context, req resource.ConfigureReq
 		return
 	}
 	r.client = client
+}
+
+// ValidateConfig rejects a glance with no data fields at validate/plan time
+// instead of failing during apply. Unknown values count as set.
+func (r *GlancesResource) ValidateConfig(ctx context.Context, req resource.ValidateConfigRequest, resp *resource.ValidateConfigResponse) {
+	var data GlancesResourceModel
+	resp.Diagnostics.Append(req.Config.Get(ctx, &data)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	if !hasGlanceDataField(data) {
+		resp.Diagnostics.AddError(
+			"Missing Glance Data",
+			"At least one of title, text, subtext, badge_count, or percent must be set.",
+		)
+	}
 }
 
 func (r *GlancesResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
