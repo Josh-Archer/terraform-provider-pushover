@@ -376,7 +376,7 @@ resource "pushover_license_assignment" "alice" {
 | `user_key`   | string | –*       | Pushover user key of the recipient (forces replacement) |
 | `email`      | string | –*       | Email address of the recipient (forces replacement) |
 | `os`         | string | –        | Platform restriction: `Android`, `iOS`, or `Desktop` (forces replacement) |
-| `api_token`  | string | –        | Per-resource application API token override (sensitive; forces replacement) |
+| `api_token`  | string | –        | Per-resource application API token override (sensitive; changing it updates in place and spends no credit) |
 | `credits`    | int    | computed | Remaining license credits immediately after assignment |
 | `request_id` | string | computed | Licensing API request ID |
 | `id`         | string | computed | `user:<user_key>[/<os>]` or `email:<email>[/<os>]` |
