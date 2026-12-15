@@ -38,7 +38,28 @@ resource "pushover_message" "alert" {
 }
 ```
 
+### List another application's sounds
+
+The list includes custom sounds uploaded to the account that owns the token. When a `pushover_message` sends with a different application token, query the sounds with that same token:
+
+```terraform
+data "pushover_sounds" "team" {
+  api_token = var.team_app_token
+}
+
+resource "pushover_message" "team_alert" {
+  api_token = var.team_app_token
+  user_key  = var.pushover_user_key
+  message   = "Deploy finished"
+  sound     = contains(data.pushover_sounds.team.keys, "teamchime") ? "teamchime" : "pushover"
+}
+```
+
 ## Schema
+
+### Optional
+
+- `api_token` (String, Sensitive) — Override the provider-level API token for this query. The returned list includes custom sounds uploaded to the account that owns this token.
 
 ### Read-Only
 

@@ -27,7 +27,7 @@ func TestSoundsDataSource_Schema(t *testing.T) {
 		t.Fatalf("unexpected schema errors: %v", resp.Diagnostics)
 	}
 
-	for _, attr := range []string{"id", "sounds", "keys"} {
+	for _, attr := range []string{"id", "api_token", "sounds", "keys"} {
 		if _, ok := resp.Schema.Attributes[attr]; !ok {
 			t.Errorf("expected attribute %q in schema", attr)
 		}
@@ -106,9 +106,10 @@ func TestSoundsDataSource_Read_Success(t *testing.T) {
 	cfg := tfsdk.Config{
 		Schema: schemaResp.Schema,
 		Raw: tftypes.NewValue(schemaResp.Schema.Type().TerraformType(context.Background()), map[string]tftypes.Value{
-			"id":     tftypes.NewValue(tftypes.String, nil),
-			"sounds": tftypes.NewValue(tftypes.Map{ElementType: tftypes.String}, nil),
-			"keys":   tftypes.NewValue(tftypes.List{ElementType: tftypes.String}, nil),
+			"id":        tftypes.NewValue(tftypes.String, nil),
+			"api_token": tftypes.NewValue(tftypes.String, nil),
+			"sounds":    tftypes.NewValue(tftypes.Map{ElementType: tftypes.String}, nil),
+			"keys":      tftypes.NewValue(tftypes.List{ElementType: tftypes.String}, nil),
 		}),
 	}
 
@@ -180,9 +181,10 @@ func TestSoundsDataSource_Read_Error(t *testing.T) {
 	cfg := tfsdk.Config{
 		Schema: schemaResp.Schema,
 		Raw: tftypes.NewValue(schemaResp.Schema.Type().TerraformType(context.Background()), map[string]tftypes.Value{
-			"id":     tftypes.NewValue(tftypes.String, nil),
-			"sounds": tftypes.NewValue(tftypes.Map{ElementType: tftypes.String}, nil),
-			"keys":   tftypes.NewValue(tftypes.List{ElementType: tftypes.String}, nil),
+			"id":        tftypes.NewValue(tftypes.String, nil),
+			"api_token": tftypes.NewValue(tftypes.String, nil),
+			"sounds":    tftypes.NewValue(tftypes.Map{ElementType: tftypes.String}, nil),
+			"keys":      tftypes.NewValue(tftypes.List{ElementType: tftypes.String}, nil),
 		}),
 	}
 
@@ -195,5 +197,111 @@ func TestSoundsDataSource_Read_Error(t *testing.T) {
 
 	if !readResp.Diagnostics.HasError() {
 		t.Fatalf("expected error on invalid token, got none")
+	}
+}
+
+// soundsConfig builds a pushover_sounds config with the given api_token
+// (nil means the attribute is not set).
+func soundsConfig(t *testing.T, ds *SoundsDataSource, apiToken interface{}) (tfsdk.Config, datasource.SchemaResponse) {
+	t.Helper()
+	schemaResp := datasource.SchemaResponse{}
+	ds.Schema(context.Background(), datasource.SchemaRequest{}, &schemaResp)
+	if schemaResp.Diagnostics.HasError() {
+		t.Fatalf("schema errors: %v", schemaResp.Diagnostics)
+	}
+	return tfsdk.Config{
+		Schema: schemaResp.Schema,
+		Raw: tftypes.NewValue(schemaResp.Schema.Type().TerraformType(context.Background()), map[string]tftypes.Value{
+			"id":        tftypes.NewValue(tftypes.String, nil),
+			"api_token": tftypes.NewValue(tftypes.String, apiToken),
+			"sounds":    tftypes.NewValue(tftypes.Map{ElementType: tftypes.String}, nil),
+			"keys":      tftypes.NewValue(tftypes.List{ElementType: tftypes.String}, nil),
+		}),
+	}, schemaResp
+}
+
+// TestSoundsDataSource_Read_APITokenOverride verifies the per-data-source
+// api_token is sent to /sounds.json, so custom sounds for the account owning
+// that token are returned (issue #85).
+func TestSoundsDataSource_Read_APITokenOverride(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name      string
+		apiToken  interface{}
+		wantToken string
+		wantKeys  []string
+	}{
+		{name: "override", apiToken: "team-app-token", wantToken: "team-app-token", wantKeys: []string{"pushover", "teamchime"}},
+		{name: "unset falls back to provider token", apiToken: nil, wantToken: "default-token", wantKeys: []string{"pushover"}},
+		{name: "empty falls back to provider token", apiToken: "", wantToken: "default-token", wantKeys: []string{"pushover"}},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			var gotToken string
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				gotToken = r.URL.Query().Get("token")
+				sounds := map[string]string{"pushover": "Pushover (default)"}
+				// Only the team account has the custom sound uploaded.
+				if gotToken == "team-app-token" {
+					sounds["teamchime"] = "Team Chime"
+				}
+				w.Header().Set("Content-Type", "application/json")
+				_ = json.NewEncoder(w).Encode(map[string]interface{}{"status": 1, "request": "r", "sounds": sounds})
+			}))
+			defer srv.Close()
+
+			ds := &SoundsDataSource{client: pushover.NewClientWithBase("default-token", srv.URL, srv.Client())}
+			cfg, schemaResp := soundsConfig(t, ds, tc.apiToken)
+			readResp := &datasource.ReadResponse{State: tfsdk.State{Schema: schemaResp.Schema}}
+			ds.Read(context.Background(), datasource.ReadRequest{Config: cfg}, readResp)
+			if readResp.Diagnostics.HasError() {
+				t.Fatalf("read diagnostics: %v", readResp.Diagnostics)
+			}
+			if gotToken != tc.wantToken {
+				t.Fatalf("token sent = %q, want %q", gotToken, tc.wantToken)
+			}
+
+			var state SoundsDataSourceModel
+			if diags := readResp.State.Get(context.Background(), &state); diags.HasError() {
+				t.Fatalf("state get: %v", diags)
+			}
+			var keys []string
+			if diags := state.Keys.ElementsAs(context.Background(), &keys, false); diags.HasError() {
+				t.Fatalf("keys: %v", diags)
+			}
+			if len(keys) != len(tc.wantKeys) {
+				t.Fatalf("keys = %v, want %v", keys, tc.wantKeys)
+			}
+			for i := range keys {
+				if keys[i] != tc.wantKeys[i] {
+					t.Fatalf("keys = %v, want %v", keys, tc.wantKeys)
+				}
+			}
+			// The configured api_token round-trips into state unchanged.
+			if tc.apiToken == nil && !state.APIToken.IsNull() {
+				t.Fatalf("api_token should stay null in state, got %q", state.APIToken.ValueString())
+			}
+			if s, ok := tc.apiToken.(string); ok && state.APIToken.ValueString() != s {
+				t.Fatalf("api_token in state = %q, want %q", state.APIToken.ValueString(), s)
+			}
+		})
+	}
+}
+
+func TestSoundsDataSource_APITokenIsSensitive(t *testing.T) {
+	t.Parallel()
+
+	resp := &datasource.SchemaResponse{}
+	NewSoundsDataSource().Schema(context.Background(), datasource.SchemaRequest{}, resp)
+	attr, ok := resp.Schema.Attributes["api_token"]
+	if !ok {
+		t.Fatal("api_token missing from schema")
+	}
+	if !attr.IsSensitive() || !attr.IsOptional() {
+		t.Fatalf("api_token must be optional and sensitive (optional=%v sensitive=%v)", attr.IsOptional(), attr.IsSensitive())
 	}
 }
