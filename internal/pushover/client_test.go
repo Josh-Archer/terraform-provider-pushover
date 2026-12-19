@@ -602,6 +602,32 @@ func TestSendMessage_AttachmentBase64_MissingType(t *testing.T) {
 
 // ----- GetSounds -----
 
+func TestGetSounds_TokenOverride(t *testing.T) {
+	var got []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = append(got, r.URL.Query().Get("token"))
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"status":1,"request":"r1","sounds":{"pushover":"Pushover (default)"}}`))
+	}))
+	defer srv.Close()
+
+	client := pushover.NewClientWithBase("default tok", srv.URL, srv.Client())
+	for _, tok := range [][]string{nil, {""}, {"other&app"}} {
+		if _, err := client.GetSounds(context.Background(), tok...); err != nil {
+			t.Fatalf("GetSounds(%v): %v", tok, err)
+		}
+	}
+	want := []string{"default tok", "default tok", "other&app"}
+	if len(got) != len(want) {
+		t.Fatalf("tokens = %q, want %q", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("tokens = %q, want %q", got, want)
+		}
+	}
+}
+
 func TestGetSounds_Success(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet {
