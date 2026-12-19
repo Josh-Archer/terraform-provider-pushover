@@ -52,7 +52,7 @@ func TestReviewDeadline(t *testing.T) {
 }
 func TestReviewMultipart(t *testing.T) {
 	c := NewClientWithBase("FAKE_SENTINEL_TOKEN_53", "http://example.invalid/1", &http.Client{Transport: redirectTransport{}})
-	err := c.doPostMultipart(context.Background(), "/messages.json?token=FAKE_SENTINEL_TOKEN_53", "multipart/form-data", []byte("dummy"), nil)
+	err := c.doPostMultipart(context.Background(), 0, "/messages.json?token=FAKE_SENTINEL_TOKEN_53", "multipart/form-data", []byte("dummy"), nil)
 	if err == nil {
 		t.Fatal("expected error")
 	}

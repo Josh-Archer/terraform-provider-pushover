@@ -42,7 +42,7 @@ func recordSleeps(client *pushover.Client) *[]time.Duration {
 }
 
 func TestRetryAfterWithinCapIsHonored(t *testing.T) {
-	srv, attempts := retryAfterServer(t, http.StatusTooManyRequests, 1, "3")
+	srv, attempts := retryAfterServer(t, http.StatusServiceUnavailable, 1, "3")
 	client := pushover.NewClientWithBase("tok", srv.URL, srv.Client())
 	client.SetRetryPolicy(3, 10*time.Millisecond, 8*time.Second)
 	sleeps := recordSleeps(client)
@@ -59,7 +59,7 @@ func TestRetryAfterWithinCapIsHonored(t *testing.T) {
 }
 
 func TestRetryAfterSecondsAboveCapFailsWithoutSleeping(t *testing.T) {
-	srv, attempts := retryAfterServer(t, http.StatusTooManyRequests, 10, "3600")
+	srv, attempts := retryAfterServer(t, http.StatusServiceUnavailable, 10, "3600")
 	client := pushover.NewClientWithBase("tok", srv.URL, srv.Client())
 	client.SetRetryPolicy(3, 10*time.Millisecond, 8*time.Second)
 	sleeps := recordSleeps(client)
@@ -68,7 +68,7 @@ func TestRetryAfterSecondsAboveCapFailsWithoutSleeping(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected an error for a Retry-After above the cap")
 	}
-	for _, want := range []string{"HTTP 429", "1h0m0s", "8s retry limit"} {
+	for _, want := range []string{"HTTP 503", "1h0m0s", "8s retry limit"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("error %q does not mention %q", err, want)
 		}
@@ -107,7 +107,7 @@ func TestRetryAfterAboveCapFailsForAttachmentUpload(t *testing.T) {
 	_, _ = tmp.Write([]byte{0xFF, 0xD8, 0xFF, 0xE0})
 	_ = tmp.Close()
 
-	srv, attempts := retryAfterServer(t, http.StatusTooManyRequests, 10, "600")
+	srv, attempts := retryAfterServer(t, http.StatusServiceUnavailable, 10, "600")
 	client := pushover.NewClientWithBase("tok", srv.URL, srv.Client())
 	sleeps := recordSleeps(client)
 

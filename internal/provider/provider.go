@@ -5,7 +5,6 @@ package provider
 
 import (
 	"context"
-	"net/http"
 	"os"
 
 	"github.com/Josh-Archer/terraform-provider-pushover/internal/pushover"
@@ -85,7 +84,7 @@ func (p *PushoverProvider) Configure(ctx context.Context, req provider.Configure
 	// PUSHOVER_API_BASE_URL is an undocumented test seam for pointing the client
 	// at a mock HTTP server (acceptance / plan-churn unit tests).
 	if baseURL := os.Getenv("PUSHOVER_API_BASE_URL"); baseURL != "" {
-		client := pushover.NewClientWithBase(apiToken, baseURL, &http.Client{})
+		client := pushover.NewClientWithBase(apiToken, baseURL, pushover.NewDefaultHTTPClient())
 		resp.DataSourceData = client
 		resp.ResourceData = client
 		return
