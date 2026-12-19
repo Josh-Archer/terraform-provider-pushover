@@ -13,7 +13,7 @@ On success Pushover returns a `subscribed_user_key`. Use that key in place of th
 
 Pushover does not offer an API to list subscribers or to unsubscribe someone. **Destroying this resource removes it from Terraform state only.** The person stays subscribed until they unsubscribe themselves.
 
-Changing `subscription`, `user_key`, `device_name`, `sound`, or `api_token` forces a new migration. Replacement does not remove the previous subscription.
+Changing `subscription`, `user_key`, `device_name`, or `sound` forces a new migration. Replacement does not remove the previous subscription. Changing only `api_token` is an in-place update: `subscribed_user_key` is re-validated with the new token and the user is not migrated again.
 
 ## Drift and refresh behavior
 
@@ -66,7 +66,7 @@ resource "pushover_subscription_subscriber" "on_call" {
 
 - `device_name` (String) — Limit the subscription to this device (`[A-Za-z0-9_-]`, 1–25 characters). Maps to the API parameter `device_name`. **(Forces replacement)**
 - `sound` (String) — Preferred default sound for this subscriber. Omit to keep the user's default. **(Forces replacement)**
-- `api_token` (String, Sensitive) — Override the provider-level application API token. The token must belong to the application that owns the subscription. **(Forces replacement)**
+- `api_token` (String, Sensitive) — Override the provider-level application API token. The token must belong to the application that owns the subscription. Changing it is an in-place update that re-validates `subscribed_user_key` with the new token.
 
 ### Read-Only
 
