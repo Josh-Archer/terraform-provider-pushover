@@ -456,8 +456,9 @@ output "remaining_license_credits" {
 
 | Variable              | Description |
 |-----------------------|-------------|
-| `PUSHOVER_API_TOKEN`  | Pushover application API token |
-| `PUSHOVER_USER_KEY`   | Used by acceptance tests |
+| `PUSHOVER_API_TOKEN`  | Pushover application API token (required for live acceptance tests) |
+| `PUSHOVER_USER_KEY`   | Recipient user or delivery group key (required for live acceptance tests) |
+| `PUSHOVER_DEVICE`     | Optional device name override for the `pushover_validate_user` device-filter acceptance test |
 
 ## Development
 
@@ -477,9 +478,9 @@ TF_ACC_TERRAFORM_PATH="$(command -v terraform)" \
 TF_ACC_TERRAFORM_PATH="$(command -v tofu)" \
   go test ./internal/provider -count=1 -timeout 300s -run '^TestLifecycleContract'
 
-# Live acceptance tests. TF_ACC=1 makes resource.Test run. Without a token,
-# skipIfNoToken skips them. Paid license tests also need
-# PUSHOVER_ALLOW_PAID_TESTS=1. See docs/lifecycle-contract.md.
+# Live acceptance tests. TF_ACC=1 requires PUSHOVER_API_TOKEN and
+# PUSHOVER_USER_KEY (missing credentials fail rather than skip). Paid license
+# tests stay skipped unless PUSHOVER_ALLOW_PAID_TESTS=1. See docs/lifecycle-contract.md.
 TF_ACC=1 PUSHOVER_API_TOKEN=your_token PUSHOVER_USER_KEY=your_key \
   go test ./... -count=1 -timeout 300s
 
@@ -488,6 +489,17 @@ goreleaser build --snapshot --clean
 ```
 
 `make test` runs the unit suite. `make test-lifecycle-terraform` and `make test-lifecycle-tofu` run the lifecycle filter. `make testacc` is the live acceptance command above.
+
+### Live Acceptance Tests in CI
+
+The `acceptance-tests` job in [`.github/workflows/test.yml`](.github/workflows/test.yml) runs weekly on a schedule and on manual `workflow_dispatch` (never on `push` or `pull_request`) to stay well within Pushover's free monthly message quota.
+
+Required GitHub Actions secrets, read by the `acceptance-tests` job through its `acceptance` environment:
+
+- `PUSHOVER_API_TOKEN`: Application API token for a dedicated CI Pushover application.
+- `PUSHOVER_USER_KEY`: User or delivery group key for a throwaway CI recipient.
+
+`PUSHOVER_ALLOW_PAID_TESTS` is intentionally left unset in CI so paid license assignment tests stay skipped. The job fails immediately in its first step if either required secret is missing, sends only lowest-priority (`-2`) silent (`none`) test messages while asserting `pushover_limits` before and after, and upserts one tracking issue on scheduled failure (closing it automatically when a subsequent scheduled run succeeds).
 
 ## Publishing
 
