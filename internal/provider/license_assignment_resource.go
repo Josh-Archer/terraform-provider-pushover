@@ -59,7 +59,9 @@ func (r *LicenseAssignmentResource) Schema(_ context.Context, _ resource.SchemaR
 			"and never assigns credits during `terraform plan` or `terraform refresh`.\n\n" +
 			"**Destroy semantics:** Because Pushover has no API to revoke or refund an assigned license, destroying this resource " +
 			"is a no-op on the Pushover API that removes the resource from Terraform state only and emits a warning. " +
-			"Changing `user_key`, `email`, `os`, or `api_token` replaces the resource and consumes an additional license credit.",
+			"Changing `user_key`, `email`, or `os` replaces the resource and consumes an additional license credit. " +
+			"Changing only `api_token` (for example after rotating the application token) is an in-place update that " +
+			"makes no API call and spends no credit.",
 		Attributes: map[string]schema.Attribute{
 			"id": schema.StringAttribute{
 				MarkdownDescription: "Unique identifier for this license assignment (`user:<user_key>[/<os>]` or `email:<email>[/<os>]`).",
@@ -107,12 +109,12 @@ func (r *LicenseAssignmentResource) Schema(_ context.Context, _ resource.SchemaR
 				},
 			},
 			"api_token": schema.StringAttribute{
-				MarkdownDescription: "Override the provider-level Pushover application API token. The token must belong to the application that owns the pre-paid license credits. Forces replacement (which consumes another credit).",
+				MarkdownDescription: "Override the provider-level Pushover application API token. The token must belong to the application that owns the pre-paid license credits. Changing it is an in-place update: no API call is made and no credit is spent.",
 				Optional:            true,
 				Sensitive:           true,
-				PlanModifiers: []planmodifier.String{
-					stringplanmodifier.RequiresReplace(),
-				},
+				// No RequiresReplace: the token only authenticates the assign call.
+				// Replacing would call /licenses/assign.json again and permanently
+				// spend another non-refundable credit (issue #83).
 			},
 			"credits": schema.Int64Attribute{
 				MarkdownDescription: "Number of unassigned license credits remaining on the application immediately after this assignment.",
@@ -202,14 +204,20 @@ func (r *LicenseAssignmentResource) Read(_ context.Context, _ resource.ReadReque
 }
 
 func (r *LicenseAssignmentResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
-	// Every configurable attribute forces replacement. Update only copies state
-	// forward if the framework invokes it.
-	var data LicenseAssignmentResourceModel
-	resp.Diagnostics.Append(req.Plan.Get(ctx, &data)...)
+	// Only api_token can change in place; every other configurable attribute
+	// forces replacement. The token is used only for the assign call, so an
+	// update records the new value and never calls the API (which would spend
+	// another credit). Computed attributes are carried from prior state.
+	var plan, state LicenseAssignmentResourceModel
+	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
+	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	resp.Diagnostics.Append(resp.State.Set(ctx, &data)...)
+	plan.ID = state.ID
+	plan.Credits = state.Credits
+	plan.RequestID = state.RequestID
+	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
 }
 
 func (r *LicenseAssignmentResource) Delete(_ context.Context, _ resource.DeleteRequest, resp *resource.DeleteResponse) {

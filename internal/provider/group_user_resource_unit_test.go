@@ -544,3 +544,120 @@ func TestGroupUserResource_Update_ReDisablesAfterMemoChange(t *testing.T) {
 		t.Error("expected DisableGroupUser to be called to re-disable member after memo update")
 	}
 }
+
+func groupUserCreate(t *testing.T, disabled bool, h http.HandlerFunc) resource.CreateResponse {
+	t.Helper()
+	srv := httptest.NewServer(h)
+	t.Cleanup(srv.Close)
+
+	client := pushover.NewClientWithBase("tok", srv.URL, srv.Client())
+	client.SetRetryPolicy(0, 0, 0)
+	res := &GroupUserResource{client: client}
+
+	schemaResp := &resource.SchemaResponse{}
+	res.Schema(context.Background(), resource.SchemaRequest{}, schemaResp)
+	if schemaResp.Diagnostics.HasError() {
+		t.Fatalf("schema errors: %v", schemaResp.Diagnostics)
+	}
+	sch := schemaResp.Schema
+	plan := tfsdk.Plan{
+		Schema: sch,
+		Raw: tftypes.NewValue(sch.Type().TerraformType(context.Background()), map[string]tftypes.Value{
+			"id":        tftypes.NewValue(tftypes.String, tftypes.UnknownValue),
+			"group_key": tftypes.NewValue(tftypes.String, "gKey"),
+			"user_key":  tftypes.NewValue(tftypes.String, "uKey"),
+			"device":    tftypes.NewValue(tftypes.String, nil),
+			"memo":      tftypes.NewValue(tftypes.String, nil),
+			"disabled":  tftypes.NewValue(tftypes.Bool, disabled),
+			"api_token": tftypes.NewValue(tftypes.String, nil),
+		}),
+	}
+	resp := resource.CreateResponse{State: tfsdk.State{
+		Schema: sch,
+		Raw:    tftypes.NewValue(sch.Type().TerraformType(context.Background()), nil),
+	}}
+	res.Create(context.Background(), resource.CreateRequest{Plan: plan}, &resp)
+	return resp
+}
+
+// A failed follow-up disable must not orphan the member that add_user created:
+// state is kept with disabled = false so the next plan corrects it.
+func TestGroupUserResource_Create_DisableFailureKeepsTrackedState(t *testing.T) {
+	t.Parallel()
+
+	var disableCalls int
+	resp := groupUserCreate(t, true, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/groups/gKey/add_user.json":
+			_, _ = w.Write([]byte(`{"status":1,"request":"r1"}`))
+		case "/groups/gKey/disable_user.json":
+			disableCalls++
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"status":0,"errors":["disable failed"],"request":"r2"}`))
+		default:
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+		}
+	})
+
+	if !resp.Diagnostics.HasError() {
+		t.Fatal("expected an error diagnostic when disable fails")
+	}
+	if disableCalls != 1 {
+		t.Fatalf("disable calls = %d, want 1", disableCalls)
+	}
+	if resp.State.Raw.IsNull() {
+		t.Fatal("expected state to be saved after add_user succeeded")
+	}
+	var got GroupUserResourceModel
+	if diags := resp.State.Get(context.Background(), &got); diags.HasError() {
+		t.Fatalf("state get: %v", diags)
+	}
+	if got.Disabled.ValueBool() {
+		t.Fatal("expected disabled = false in state after the disable call failed")
+	}
+	if got.ID.ValueString() != "gKey/uKey" {
+		t.Fatalf("id = %q", got.ID.ValueString())
+	}
+}
+
+func TestGroupUserResource_Create_DisabledSuccess(t *testing.T) {
+	t.Parallel()
+
+	resp := groupUserCreate(t, true, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"status":1,"request":"r"}`))
+	})
+	if resp.Diagnostics.HasError() {
+		t.Fatalf("unexpected diagnostics: %v", resp.Diagnostics)
+	}
+	var got GroupUserResourceModel
+	if diags := resp.State.Get(context.Background(), &got); diags.HasError() {
+		t.Fatalf("state get: %v", diags)
+	}
+	if !got.Disabled.ValueBool() {
+		t.Fatal("expected disabled = true in state")
+	}
+}
+
+func TestGroupUserResource_Create_EnabledSkipsDisable(t *testing.T) {
+	t.Parallel()
+
+	resp := groupUserCreate(t, false, func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/disable_user.json") {
+			t.Errorf("disable_user must not be called when disabled = false")
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"status":1,"request":"r"}`))
+	})
+	if resp.Diagnostics.HasError() {
+		t.Fatalf("unexpected diagnostics: %v", resp.Diagnostics)
+	}
+	var got GroupUserResourceModel
+	if diags := resp.State.Get(context.Background(), &got); diags.HasError() {
+		t.Fatalf("state get: %v", diags)
+	}
+	if got.Disabled.ValueBool() {
+		t.Fatal("expected disabled = false in state")
+	}
+}

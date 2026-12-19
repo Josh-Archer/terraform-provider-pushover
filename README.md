@@ -16,7 +16,7 @@ The Pushover provider lets you send push notifications, manage delivery groups, 
 - **Update glance widgets** (`pushover_glances`) – Push short text or numeric data to smartwatch/lock-screen widgets via the Glances API.
 - **List available sounds** (`pushover_sounds`) – Query all notification sounds available to your application.
 - **Validate recipients** (`pushover_validate_user`) – Verify a user or group key and enumerate its registered devices.
-- **Resilient HTTP client** – Bounded retries with exponential backoff on transient HTTP 5xx/429 responses; honors `Retry-After` up to the 8s backoff cap and fails fast with a clear error when the server asks for a longer wait.
+- **Resilient HTTP client** – Every request has a 30s per-attempt timeout. Transient HTTP 5xx responses are retried up to 3 times, waiting at least 5s as Pushover asks (5s, 8s, 8s); `Retry-After` is honored up to the 8s cap, and a longer requested wait fails fast with a clear error. HTTP 429 (application message quota exhausted) is never retried. Emergency (priority 2) messages are never re-sent, so a server error cannot create a second, untracked emergency receipt.
 
 ## Requirements
 
@@ -376,7 +376,7 @@ resource "pushover_license_assignment" "alice" {
 | `user_key`   | string | –*       | Pushover user key of the recipient (forces replacement) |
 | `email`      | string | –*       | Email address of the recipient (forces replacement) |
 | `os`         | string | –        | Platform restriction: `Android`, `iOS`, or `Desktop` (forces replacement) |
-| `api_token`  | string | –        | Per-resource application API token override (sensitive; forces replacement) |
+| `api_token`  | string | –        | Per-resource application API token override (sensitive; changing it updates in place and spends no credit) |
 | `credits`    | int    | computed | Remaining license credits immediately after assignment |
 | `request_id` | string | computed | Licensing API request ID |
 | `id`         | string | computed | `user:<user_key>[/<os>]` or `email:<email>[/<os>]` |
@@ -456,8 +456,9 @@ output "remaining_license_credits" {
 
 | Variable              | Description |
 |-----------------------|-------------|
-| `PUSHOVER_API_TOKEN`  | Pushover application API token |
-| `PUSHOVER_USER_KEY`   | Used by acceptance tests |
+| `PUSHOVER_API_TOKEN`  | Pushover application API token (required for live acceptance tests) |
+| `PUSHOVER_USER_KEY`   | Recipient user or delivery group key (required for live acceptance tests) |
+| `PUSHOVER_DEVICE`     | Optional device name override for the `pushover_validate_user` device-filter acceptance test |
 
 ## Development
 
@@ -477,9 +478,9 @@ TF_ACC_TERRAFORM_PATH="$(command -v terraform)" \
 TF_ACC_TERRAFORM_PATH="$(command -v tofu)" \
   go test ./internal/provider -count=1 -timeout 300s -run '^TestLifecycleContract'
 
-# Live acceptance tests. TF_ACC=1 makes resource.Test run. Without a token,
-# skipIfNoToken skips them. Paid license tests also need
-# PUSHOVER_ALLOW_PAID_TESTS=1. See docs/lifecycle-contract.md.
+# Live acceptance tests. TF_ACC=1 requires PUSHOVER_API_TOKEN and
+# PUSHOVER_USER_KEY (missing credentials fail rather than skip). Paid license
+# tests stay skipped unless PUSHOVER_ALLOW_PAID_TESTS=1. See docs/lifecycle-contract.md.
 TF_ACC=1 PUSHOVER_API_TOKEN=your_token PUSHOVER_USER_KEY=your_key \
   go test ./... -count=1 -timeout 300s
 
@@ -488,6 +489,17 @@ goreleaser build --snapshot --clean
 ```
 
 `make test` runs the unit suite. `make test-lifecycle-terraform` and `make test-lifecycle-tofu` run the lifecycle filter. `make testacc` is the live acceptance command above.
+
+### Live Acceptance Tests in CI
+
+The `acceptance-tests` job in [`.github/workflows/test.yml`](.github/workflows/test.yml) runs weekly on a schedule and on manual `workflow_dispatch` (never on `push` or `pull_request`) to stay well within Pushover's free monthly message quota.
+
+Required GitHub Actions secrets, read by the `acceptance-tests` job through its `acceptance` environment:
+
+- `PUSHOVER_API_TOKEN`: Application API token for a dedicated CI Pushover application.
+- `PUSHOVER_USER_KEY`: User or delivery group key for a throwaway CI recipient.
+
+`PUSHOVER_ALLOW_PAID_TESTS` is intentionally left unset in CI so paid license assignment tests stay skipped. The job fails immediately in its first step if either required secret is missing, sends only lowest-priority (`-2`) silent (`none`) test messages while asserting `pushover_limits` before and after, and upserts one tracking issue on scheduled failure (closing it automatically when a subsequent scheduled run succeeds).
 
 ## Publishing
 

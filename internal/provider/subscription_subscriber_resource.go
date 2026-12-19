@@ -58,8 +58,10 @@ func (r *SubscriptionSubscriberResource) Schema(_ context.Context, _ resource.Sc
 			"Send later notifications to `subscribed_user_key` (or to the delivery group backing the subscription). " +
 			"Pushover has no API to list subscribers or to unsubscribe a user. Destroying this resource removes it from " +
 			"Terraform state only; the person remains subscribed until they unsubscribe.\n\n" +
-			"Changing `subscription`, `user_key`, `device_name`, `sound`, or `api_token` replaces the resource and " +
-			"calls the migration API again. That does not remove the previous subscription.\n\n" +
+			"Changing `subscription`, `user_key`, `device_name`, or `sound` replaces the resource and " +
+			"calls the migration API again. That does not remove the previous subscription. " +
+			"Changing only `api_token` is an in-place update: the subscribed key is re-validated with the new token " +
+			"and the migration API is not called again.\n\n" +
 			"On refresh, the provider validates `subscribed_user_key`. If Pushover reports that key is no longer a valid " +
 			"user (for example the user unsubscribed and the key was deleted), the resource is removed from state so the " +
 			"next plan migrates again. Other API errors leave state in place and fail the refresh.",
@@ -115,12 +117,12 @@ func (r *SubscriptionSubscriberResource) Schema(_ context.Context, _ resource.Sc
 				},
 			},
 			"api_token": schema.StringAttribute{
-				MarkdownDescription: "Override the provider-level Pushover application API token for this migration. The token must belong to the application that owns the subscription.",
+				MarkdownDescription: "Override the provider-level Pushover application API token for this migration. The token must belong to the application that owns the subscription. Changing it is an in-place update that re-validates `subscribed_user_key` with the new token; it does not migrate the user again.",
 				Optional:            true,
 				Sensitive:           true,
-				PlanModifiers: []planmodifier.String{
-					stringplanmodifier.RequiresReplace(),
-				},
+				// No RequiresReplace: the token only authenticates API calls.
+				// Replacing would call /subscriptions/migrate.json again for a
+				// user who is already subscribed (issue #83).
 			},
 			"subscribed_user_key": schema.StringAttribute{
 				MarkdownDescription: "Subscription user key returned by Pushover. Store this in place of the original user key when sending messages to this subscriber.",
@@ -217,14 +219,30 @@ func (r *SubscriptionSubscriberResource) Read(ctx context.Context, req resource.
 }
 
 func (r *SubscriptionSubscriberResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
-	// Every configurable attribute forces replacement. Update only copies state
-	// forward if the framework invokes it.
-	var data SubscriptionSubscriberResourceModel
-	resp.Diagnostics.Append(req.Plan.Get(ctx, &data)...)
+	// Only api_token can change in place; every other configurable attribute
+	// forces replacement. Re-validate the subscribed key with the new token so
+	// an unusable token fails the apply instead of landing in state, and never
+	// call the migration API again. Computed attributes come from prior state.
+	var plan, state SubscriptionSubscriberResourceModel
+	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
+	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	resp.Diagnostics.Append(resp.State.Set(ctx, &data)...)
+	plan.ID = state.ID
+	plan.SubscribedUserKey = state.SubscribedUserKey
+	plan.RequestID = state.RequestID
+
+	if key := stringOrEmpty(state.SubscribedUserKey); key != "" {
+		if _, err := r.client.ValidateUser(ctx, &pushover.ValidateRequest{
+			Token: stringOrEmpty(plan.APIToken),
+			User:  key,
+		}); err != nil {
+			resp.Diagnostics.AddError("Failed to validate subscription subscriber with the new api_token", err.Error())
+			return
+		}
+	}
+	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
 }
 
 func (r *SubscriptionSubscriberResource) Delete(_ context.Context, _ resource.DeleteRequest, _ *resource.DeleteResponse) {

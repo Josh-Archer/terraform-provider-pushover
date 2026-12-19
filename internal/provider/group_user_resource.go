@@ -139,15 +139,27 @@ func (r *GroupUserResource) Create(ctx context.Context, req resource.CreateReque
 	}
 
 	data.ID = types.StringValue(groupUserResourceID(groupKey, userKey, device))
+	wantDisabled := !data.Disabled.IsNull() && data.Disabled.ValueBool()
 
-	// Apply disabled state if requested
-	if !data.Disabled.IsNull() && data.Disabled.ValueBool() {
-		if _, err := r.client.DisableGroupUser(ctx, groupKey, userKey, device, groupToken(data.APIToken)...); err != nil {
-			resp.Diagnostics.AddError("Failed to disable group user", err.Error())
-			return
-		}
+	// The member now exists and is enabled. Record that before the follow-up
+	// disable call, so a failure there leaves a tracked member (which the next
+	// plan corrects and destroy removes) instead of an untracked enabled one.
+	data.Disabled = types.BoolValue(false)
+	resp.Diagnostics.Append(resp.State.Set(ctx, &data)...)
+	if resp.Diagnostics.HasError() || !wantDisabled {
+		return
 	}
 
+	if _, err := r.client.DisableGroupUser(ctx, groupKey, userKey, device, groupToken(data.APIToken)...); err != nil {
+		resp.Diagnostics.AddError(
+			"Failed to disable group user",
+			"The user was added to the group but is still enabled. It is recorded in state with disabled = false, "+
+				"so the next apply corrects it and destroy removes it. Error: "+err.Error(),
+		)
+		return
+	}
+
+	data.Disabled = types.BoolValue(true)
 	resp.Diagnostics.Append(resp.State.Set(ctx, &data)...)
 }
 

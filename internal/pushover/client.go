@@ -27,12 +27,25 @@ import (
 
 const defaultBaseURL = "https://api.pushover.net/1"
 
-// Default retry policy for transient HTTP failures (5xx and 429).
+// Default retry policy for transient HTTP 5xx failures. Pushover asks clients
+// to wait at least 5 seconds before retrying a 5xx, so the first delay is 5s
+// and later delays are capped at 8s. HTTP 429 is never retried: Pushover uses
+// it for an exhausted monthly application quota, which a retry cannot fix.
 const (
 	defaultMaxRetries = 3
-	defaultBaseDelay  = 500 * time.Millisecond
+	defaultBaseDelay  = 5 * time.Second
 	defaultMaxDelay   = 8 * time.Second
 )
+
+// DefaultHTTPTimeout bounds each HTTP attempt (connect, TLS, headers and body)
+// so a stalled peer cannot hang plan or apply. Retries get a fresh timeout, so
+// the worst case for a request is roughly attempts x timeout plus backoff.
+const DefaultHTTPTimeout = 30 * time.Second
+
+// NewDefaultHTTPClient returns the HTTP client the provider uses by default.
+func NewDefaultHTTPClient() *http.Client {
+	return &http.Client{Timeout: DefaultHTTPTimeout}
+}
 
 // MaxAttachmentBytes is the Pushover API attachment size limit (5 MiB).
 const MaxAttachmentBytes = 5_242_880
@@ -57,13 +70,17 @@ func NewClient(token string) *Client {
 	return &Client{
 		token:      token,
 		baseURL:    defaultBaseURL,
-		httpClient: &http.Client{},
+		httpClient: NewDefaultHTTPClient(),
 	}
 }
 
 // NewClientWithBase creates a Pushover client that targets a custom base URL.
-// This is exported for use in tests only.
+// This is exported for use in tests only. A nil httpClient uses
+// NewDefaultHTTPClient.
 func NewClientWithBase(token, base string, httpClient *http.Client) *Client {
+	if httpClient == nil {
+		httpClient = NewDefaultHTTPClient()
+	}
 	return &Client{
 		token:      token,
 		baseURL:    base,
@@ -300,7 +317,7 @@ func (c *Client) SendMessage(ctx context.Context, req *MessageRequest) (*Message
 	}
 
 	var resp MessageResponse
-	if err := c.doPost(ctx, "/messages.json", params, &resp); err != nil {
+	if err := c.doWithMaxRetries(ctx, c.messageMaxRetries(req.Priority), http.MethodPost, "/messages.json", params.Encode(), "application/x-www-form-urlencoded", &resp); err != nil {
 		return nil, err
 	}
 	return &resp, nil
@@ -529,7 +546,7 @@ func (c *Client) sendMessageWithAttachment(ctx context.Context, req *MessageRequ
 	}
 
 	var resp MessageResponse
-	if err := c.doPostMultipart(ctx, "/messages.json", w.FormDataContentType(), body.Bytes(), &resp); err != nil {
+	if err := c.doPostMultipart(ctx, c.messageMaxRetries(req.Priority), "/messages.json", w.FormDataContentType(), body.Bytes(), &resp); err != nil {
 		return nil, err
 	}
 	return &resp, nil
@@ -541,8 +558,20 @@ func escapeQuotes(s string) string {
 	return strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(s)
 }
 
-func (c *Client) doPostMultipart(ctx context.Context, path, contentType string, body []byte, out interface{}) error {
-	maxRetries := c.maxRetriesOrDefault()
+// messageMaxRetries returns how many times a /messages.json POST may be
+// retried. Sending a message is not idempotent: a 5xx can arrive after
+// Pushover has already queued the message, and a retry then delivers it twice.
+// For an emergency (priority 2) message the duplicate creates a second receipt
+// that Terraform never stores, so nothing can cancel it before it expires.
+// Emergency messages are therefore never retried.
+func (c *Client) messageMaxRetries(priority int) int {
+	if priority == 2 {
+		return 0
+	}
+	return c.maxRetriesOrDefault()
+}
+
+func (c *Client) doPostMultipart(ctx context.Context, maxRetries int, path, contentType string, body []byte, out interface{}) error {
 	var nextDelay time.Duration
 
 	for attempt := 0; attempt <= maxRetries; attempt++ {
@@ -568,6 +597,10 @@ func (c *Client) doPostMultipart(ctx context.Context, path, contentType string, 
 		_ = resp.Body.Close()
 		if err != nil {
 			return fmt.Errorf("reading response: %w", err)
+		}
+
+		if resp.StatusCode == http.StatusTooManyRequests {
+			return quotaExceededError(resp.Header, respBody)
 		}
 
 		if isRetryableStatus(resp.StatusCode) {
@@ -626,8 +659,14 @@ func (c *Client) CancelReceiptWithToken(ctx context.Context, receipt, token stri
 }
 
 // GetSounds returns the list of available Pushover sounds, sorted by key.
-func (c *Client) GetSounds(ctx context.Context) ([]Sound, error) {
-	path := fmt.Sprintf("/sounds.json?token=%s", url.QueryEscape(c.token))
+// The list includes custom sounds uploaded to the account that owns the token,
+// so an optional token overrides the client's default token.
+func (c *Client) GetSounds(ctx context.Context, token ...string) ([]Sound, error) {
+	tok := c.token
+	if len(token) > 0 && token[0] != "" {
+		tok = token[0]
+	}
+	path := fmt.Sprintf("/sounds.json?token=%s", url.QueryEscape(tok))
 	var resp SoundsResponse
 	if err := c.doGet(ctx, path, &resp); err != nil {
 		return nil, err
@@ -1165,6 +1204,10 @@ func (c *Client) doWithMaxRetries(ctx context.Context, maxRetries int, method, p
 			return fmt.Errorf("reading response: %w", err)
 		}
 
+		if resp.StatusCode == http.StatusTooManyRequests {
+			return quotaExceededError(resp.Header, respBody)
+		}
+
 		if isRetryableStatus(resp.StatusCode) {
 			if attempt >= maxRetries {
 				return fmt.Errorf("pushover API returned HTTP %d after %d attempts", resp.StatusCode, attempt+1)
@@ -1255,12 +1298,31 @@ func unmarshalResponse(statusCode int, body []byte, out interface{}) error {
 	return nil
 }
 
+// isRetryableStatus reports whether a response status is worth retrying.
+// Only server errors qualify; 429 is handled separately by quotaExceededError.
 func isRetryableStatus(code int) bool {
-	return code == http.StatusTooManyRequests || code >= 500
+	return code >= 500
+}
+
+// quotaExceededError builds the error for an HTTP 429 response. Pushover
+// returns 429 when the application's monthly message quota is used up, so the
+// request is not retried. The X-Limit-App-Reset header, when present, carries
+// the Unix time at which the quota resets.
+func quotaExceededError(header http.Header, body []byte) error {
+	msg := "pushover API returned HTTP 429: limit reached (usually the application's monthly message quota); not retrying"
+	if reset, err := strconv.ParseInt(strings.TrimSpace(header.Get("X-Limit-App-Reset")), 10, 64); err == nil && reset > 0 {
+		msg += fmt.Sprintf(" (quota resets at %s)", time.Unix(reset, 0).UTC().Format(time.RFC3339))
+	}
+	if _, errs, _ := parseAPIStatusAndErrors(body); len(errs) > 0 {
+		msg += ": " + strings.Join(errs, "; ")
+	}
+	return errors.New(msg)
 }
 
 // retryDelay returns how long to wait before the next attempt.
-// Prefer Retry-After when present; otherwise exponential backoff from baseDelay.
+// Prefer Retry-After when present (but never shorter than baseDelay, which
+// defaults to Pushover's documented 5s minimum); otherwise exponential backoff
+// from baseDelay.
 // attempt is the zero-based index of the attempt that just failed.
 //
 // Retry-After is honored only up to the retry cap (maxDelay). A server that
@@ -1271,6 +1333,9 @@ func (c *Client) retryDelay(attempt, statusCode int, header http.Header) (time.D
 	if d, ok := parseRetryAfter(header.Get("Retry-After")); ok {
 		if d > max {
 			return 0, fmt.Errorf("pushover API returned HTTP %d and asked to retry after %s, longer than the %s retry limit; try again later", statusCode, d.Round(time.Second), max)
+		}
+		if base := c.baseDelayOrDefault(); d < base {
+			d = base
 		}
 		return d, nil
 	}

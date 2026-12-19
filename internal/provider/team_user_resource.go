@@ -200,9 +200,20 @@ func (r *TeamUserResource) Create(ctx context.Context, req resource.CreateReques
 		Admin:    boolOrFalse(data.Admin),
 		Group:    strings.TrimSpace(stringOrEmpty(data.Group)),
 	})
-	if err != nil && !isAlreadyOnTeamError(err) {
-		resp.Diagnostics.AddError("Failed to add user to team", err.Error())
-		return
+	if err != nil {
+		if !isAlreadyOnTeamError(err) {
+			resp.Diagnostics.AddError("Failed to add user to team", err.Error())
+			return
+		}
+		// The member existed before this resource. It is adopted into state,
+		// so tell the operator that destroy or replacement will remove them.
+		resp.Diagnostics.AddWarning(
+			"Adopted existing team member",
+			fmt.Sprintf("%s was already a member of the team, so Terraform adopted the existing membership instead of creating it. "+
+				"Destroying or replacing this resource will remove that user from the team, including any administrator rights they had. "+
+				"If Terraform should not manage this membership, remove it from state (terraform state rm). "+
+				"To adopt an existing member explicitly, use terraform import with the ID <team_token>/<email>.", email),
+		)
 	}
 
 	// The add call does not return the user id. The team listing does.

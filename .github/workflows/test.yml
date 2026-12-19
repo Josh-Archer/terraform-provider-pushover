@@ -5,6 +5,9 @@ on:
     branches: ["main"]
   push:
     branches: ["main"]
+  schedule:
+    # Weekly live Pushover acceptance run (keeps usage well within the free monthly quota).
+    - cron: "17 6 * * 0"
   workflow_dispatch:
 
 permissions:
@@ -25,7 +28,7 @@ jobs:
           persist-credentials: false
 
       - name: Set up Go
-        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: true
@@ -44,20 +47,20 @@ jobs:
           persist-credentials: false
 
       - name: Set up Go
-        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: true
 
       - name: Install Terraform
-        uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3
+        uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
         with:
           terraform_version: "1.10.*"
           terraform_wrapper: false
 
       - name: Run unit tests
         run: go test ./... -v -count=1 -timeout=300s
-        # Acceptance tests are guarded by skipIfNoToken and resource.Test
+        # Acceptance tests are guarded by requireAcceptanceToken and resource.Test
         # (TF_ACC is unset). Lifecycle contract tests use httptest and run here
         # against the Terraform installed above. The lifecycle-contract job
         # repeats them on Terraform and OpenTofu.
@@ -73,7 +76,7 @@ jobs:
           persist-credentials: false
 
       - name: Set up Go
-        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: true
@@ -103,7 +106,7 @@ jobs:
           persist-credentials: false
 
       - name: Set up Go
-        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: true
@@ -129,7 +132,7 @@ jobs:
           persist-credentials: false
 
       - name: Set up Go
-        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: true
@@ -161,14 +164,14 @@ jobs:
           persist-credentials: false
 
       - name: Set up Go
-        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: true
 
       - name: Install Terraform
         if: matrix.engine == 'terraform'
-        uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3
+        uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
         with:
           terraform_version: ${{ matrix.terraform_version }}
           terraform_wrapper: false
@@ -210,35 +213,116 @@ jobs:
     needs: unit-tests
     runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-latest' || 'uecb-shared' }}
     timeout-minutes: 15
-    # Acceptance tests can spend Pushover license credits, so they only run on a
-    # manual workflow_dispatch or when the TF_ACC repository variable is "1", and
-    # never for fork PRs (no secrets). Paid tests additionally require the
-    # PUSHOVER_ALLOW_PAID_TESTS repository variable to be "1".
-    if: >-
-      github.event_name == 'workflow_dispatch' ||
-      (vars.TF_ACC == '1' && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository))
+    # Live acceptance tests run only weekly on schedule or on manual
+    # workflow_dispatch (never on push or pull request) to stay well within the
+    # free monthly Pushover message quota. Secrets live in the 'acceptance'
+    # environment, and PUSHOVER_ALLOW_PAID_TESTS is kept unset so paid license
+    # tests stay skipped.
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    environment: acceptance
     env:
       TF_ACC: "1"
-      PUSHOVER_ALLOW_PAID_TESTS: ${{ vars.PUSHOVER_ALLOW_PAID_TESTS }}
       PUSHOVER_API_TOKEN: ${{ secrets.PUSHOVER_API_TOKEN }}
-      PUSHOVER_USER_KEY:  ${{ secrets.PUSHOVER_USER_KEY }}
+      PUSHOVER_USER_KEY: ${{ secrets.PUSHOVER_USER_KEY }}
     steps:
+      - name: Require acceptance credentials
+        run: |
+          set -euo pipefail
+          missing=0
+          if [[ -z "${PUSHOVER_API_TOKEN:-}" ]]; then
+            echo "::error::PUSHOVER_API_TOKEN secret is not configured in the 'acceptance' environment."
+            missing=1
+          fi
+          if [[ -z "${PUSHOVER_USER_KEY:-}" ]]; then
+            echo "::error::PUSHOVER_USER_KEY secret is not configured in the 'acceptance' environment."
+            missing=1
+          fi
+          if [[ "${missing}" -ne 0 ]]; then
+            exit 1
+          fi
+
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
 
       - name: Set up Go
-        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: true
 
       - name: Install Terraform
-        uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3
+        uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
         with:
           terraform_version: "1.10.*"
           terraform_wrapper: false
 
       - name: Run acceptance tests
-        if: env.PUSHOVER_API_TOKEN != ''
         run: go test ./... -v -count=1 -timeout=300s
+
+  track-acceptance-failure:
+    name: Track Scheduled Acceptance Failure
+    if: always() && github.event_name == 'schedule'
+    needs: [build, unit-tests, acceptance-tests]
+    runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-latest' || 'uecb-shared' }}
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: Upsert or close scheduled acceptance tracking issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          COMMIT_SHA: ${{ github.sha }}
+          BUILD_RESULT: ${{ needs.build.result }}
+          UNIT_RESULT: ${{ needs.unit-tests.result }}
+          ACC_RESULT: ${{ needs.acceptance-tests.result }}
+        run: |
+          set -euo pipefail
+          marker="<!-- scheduled-acceptance-failure -->"
+
+          issue_number="$(gh issue list --repo "${GITHUB_REPOSITORY}" --state open --limit 100 \
+            --json number,body \
+            --jq "[.[] | select((.body // \"\") | contains(\"${marker}\")) | .number] | first // empty")"
+
+          if [[ "${ACC_RESULT}" == "success" ]]; then
+            if [[ -n "${issue_number}" ]]; then
+              gh issue comment "${issue_number}" --repo "${GITHUB_REPOSITORY}" \
+                --body "Scheduled live acceptance tests recovered in ${RUN_URL} (commit \`${COMMIT_SHA}\`). Closing tracking issue."
+              gh issue close "${issue_number}" --repo "${GITHUB_REPOSITORY}"
+              echo "Closed #${issue_number}: scheduled acceptance tests recovered."
+            else
+              echo "Scheduled acceptance tests succeeded; no open tracking issue."
+            fi
+            exit 0
+          fi
+
+          if [[ "${BUILD_RESULT}" != "failure" && "${UNIT_RESULT}" != "failure" && "${ACC_RESULT}" != "failure" ]]; then
+            echo "Scheduled run ended without job failure (build=${BUILD_RESULT}, unit-tests=${UNIT_RESULT}, acceptance-tests=${ACC_RESULT}); skipping issue update."
+            exit 0
+          fi
+
+          status_summary="- build: \`${BUILD_RESULT}\`
+          - unit-tests: \`${UNIT_RESULT}\`
+          - acceptance-tests: \`${ACC_RESULT}\`"
+
+          if [[ -n "${issue_number}" ]]; then
+            body="$(printf '%s\n\n%s\n\n%s\n' \
+              "Scheduled live Pushover acceptance run is still failing: ${RUN_URL}" \
+              "Commit: \`${COMMIT_SHA}\`" \
+              "${status_summary}")"
+            gh issue comment "${issue_number}" --repo "${GITHUB_REPOSITORY}" --body "${body}"
+            echo "Updated tracking issue #${issue_number}."
+          else
+            body="$(printf '%s\n\n%s\n%s\n\n%s\n\n%s\n' \
+              "${marker}" \
+              "The scheduled weekly live Pushover acceptance test run failed: ${RUN_URL}" \
+              "Commit: \`${COMMIT_SHA}\`" \
+              "${status_summary}" \
+              "This tracking issue updates automatically on further scheduled failures and closes when a scheduled run succeeds.")"
+            gh issue create --repo "${GITHUB_REPOSITORY}" \
+              --title "ci: scheduled live Pushover acceptance tests failing" \
+              --body "${body}"
+            echo "Created tracking issue for scheduled acceptance failure."
+          fi

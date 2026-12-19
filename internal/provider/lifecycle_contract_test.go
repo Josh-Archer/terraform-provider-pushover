@@ -255,11 +255,10 @@ resource "pushover_receipt" "outage" {
 			ExpectNonEmptyPlan: false,
 		},
 		{
-			ResourceName:            "pushover_receipt.outage",
-			ImportState:             true,
-			ImportStateId:           lifecycleReceipt,
-			ImportStateVerify:       true,
-			ImportStateVerifyIgnore: []string{"cancel_on_destroy"},
+			ResourceName:      "pushover_receipt.outage",
+			ImportState:       true,
+			ImportStateId:     lifecycleReceipt,
+			ImportStateVerify: true,
 		},
 		{
 			// Computed status moves with the API. That refresh must not plan a change.
