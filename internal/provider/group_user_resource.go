@@ -41,6 +41,7 @@ type GroupUserResourceModel struct {
 	Device   types.String `tfsdk:"device"`
 	Memo     types.String `tfsdk:"memo"`
 	Disabled types.Bool   `tfsdk:"disabled"`
+	APIToken types.String `tfsdk:"api_token"`
 	// Computed ID to ensure uniqueness in state
 	ID types.String `tfsdk:"id"`
 }
@@ -95,6 +96,11 @@ func (r *GroupUserResource) Schema(_ context.Context, _ resource.SchemaRequest, 
 				Computed:            true,
 				Default:             booldefault.StaticBool(false),
 			},
+			"api_token": schema.StringAttribute{
+				MarkdownDescription: groupAPITokenDescription,
+				Optional:            true,
+				Sensitive:           true,
+			},
 		},
 	}
 }
@@ -126,7 +132,7 @@ func (r *GroupUserResource) Create(ctx context.Context, req resource.CreateReque
 	device := data.Device.ValueString()
 	memo := data.Memo.ValueString()
 
-	_, err := r.client.AddGroupUser(ctx, groupKey, userKey, device, memo)
+	_, err := r.client.AddGroupUser(ctx, groupKey, userKey, device, memo, groupToken(data.APIToken)...)
 	if err != nil {
 		resp.Diagnostics.AddError("Failed to add user to group", err.Error())
 		return
@@ -144,7 +150,7 @@ func (r *GroupUserResource) Create(ctx context.Context, req resource.CreateReque
 		return
 	}
 
-	if _, err := r.client.DisableGroupUser(ctx, groupKey, userKey, device); err != nil {
+	if _, err := r.client.DisableGroupUser(ctx, groupKey, userKey, device, groupToken(data.APIToken)...); err != nil {
 		resp.Diagnostics.AddError(
 			"Failed to disable group user",
 			"The user was added to the group but is still enabled. It is recorded in state with disabled = false, "+
@@ -168,7 +174,7 @@ func (r *GroupUserResource) Read(ctx context.Context, req resource.ReadRequest, 
 	userKey := data.UserKey.ValueString()
 	device := data.Device.ValueString()
 
-	groupResp, err := r.client.GetGroup(ctx, groupKey)
+	groupResp, err := r.client.GetGroup(ctx, groupKey, groupToken(data.APIToken)...)
 	if err != nil {
 		// Treat missing/invalid groups as the membership being gone so Terraform
 		// can plan recreation after external deletion, rather than failing refresh.
@@ -214,7 +220,7 @@ func (r *GroupUserResource) Update(ctx context.Context, req resource.UpdateReque
 
 	// Handle memo update by re-adding (note: Pushover API re-enables members upon add_user)
 	if memoChanged {
-		if _, err := r.client.AddGroupUser(ctx, groupKey, userKey, device, data.Memo.ValueString()); err != nil {
+		if _, err := r.client.AddGroupUser(ctx, groupKey, userKey, device, data.Memo.ValueString(), groupToken(data.APIToken)...); err != nil {
 			resp.Diagnostics.AddError("Failed to update group user memo", err.Error())
 			return
 		}
@@ -223,7 +229,7 @@ func (r *GroupUserResource) Update(ctx context.Context, req resource.UpdateReque
 	// Handle enable/disable state
 	if disabledChanged {
 		if data.Disabled.ValueBool() {
-			if _, err := r.client.DisableGroupUser(ctx, groupKey, userKey, device); err != nil {
+			if _, err := r.client.DisableGroupUser(ctx, groupKey, userKey, device, groupToken(data.APIToken)...); err != nil {
 				resp.Diagnostics.AddError("Failed to disable group user", err.Error())
 				return
 			}
@@ -231,7 +237,7 @@ func (r *GroupUserResource) Update(ctx context.Context, req resource.UpdateReque
 			// If memoChanged called AddGroupUser, Pushover already re-enabled the user.
 			// Only call EnableGroupUser if AddGroupUser was not already called.
 			if !memoChanged {
-				if _, err := r.client.EnableGroupUser(ctx, groupKey, userKey, device); err != nil {
+				if _, err := r.client.EnableGroupUser(ctx, groupKey, userKey, device, groupToken(data.APIToken)...); err != nil {
 					resp.Diagnostics.AddError("Failed to enable group user", err.Error())
 					return
 				}
@@ -240,7 +246,7 @@ func (r *GroupUserResource) Update(ctx context.Context, req resource.UpdateReque
 	} else if memoChanged && data.Disabled.ValueBool() {
 		// Calling AddGroupUser automatically re-enables the user on Pushover's side.
 		// Since the user is configured to remain disabled, re-disable them.
-		if _, err := r.client.DisableGroupUser(ctx, groupKey, userKey, device); err != nil {
+		if _, err := r.client.DisableGroupUser(ctx, groupKey, userKey, device, groupToken(data.APIToken)...); err != nil {
 			resp.Diagnostics.AddError("Failed to re-disable group user after memo update", err.Error())
 			return
 		}
@@ -260,7 +266,7 @@ func (r *GroupUserResource) Delete(ctx context.Context, req resource.DeleteReque
 	userKey := data.UserKey.ValueString()
 	device := data.Device.ValueString()
 
-	if _, err := r.client.RemoveGroupUser(ctx, groupKey, userKey, device); err != nil {
+	if _, err := r.client.RemoveGroupUser(ctx, groupKey, userKey, device, groupToken(data.APIToken)...); err != nil {
 		// Already removed outside Terraform is success for delete.
 		if isGroupMembershipNotFoundError(err) {
 			return

@@ -727,10 +727,19 @@ func (c *Client) GetGroup(ctx context.Context, groupKey string, token ...string)
 	return &resp, nil
 }
 
-// RenameGroup renames a Pushover delivery group.
-func (c *Client) RenameGroup(ctx context.Context, groupKey, name string) (*APIResponse, error) {
+// tokenOr returns the first non-empty override token, or the provider token.
+func (c *Client) tokenOr(token ...string) string {
+	if len(token) > 0 && token[0] != "" {
+		return token[0]
+	}
+	return c.token
+}
+
+// RenameGroup renames a Pushover delivery group. An optional token overrides
+// the provider-level application token.
+func (c *Client) RenameGroup(ctx context.Context, groupKey, name string, token ...string) (*APIResponse, error) {
 	params := url.Values{}
-	params.Set("token", c.token)
+	params.Set("token", c.tokenOr(token...))
 	params.Set("name", name)
 	var resp APIResponse
 	if err := c.doPost(ctx, fmt.Sprintf("/groups/%s/rename.json", url.PathEscape(groupKey)), params, &resp); err != nil {
@@ -740,9 +749,9 @@ func (c *Client) RenameGroup(ctx context.Context, groupKey, name string) (*APIRe
 }
 
 // AddGroupUser adds a user to a Pushover delivery group.
-func (c *Client) AddGroupUser(ctx context.Context, groupKey, user, device, memo string) (*APIResponse, error) {
+func (c *Client) AddGroupUser(ctx context.Context, groupKey, user, device, memo string, token ...string) (*APIResponse, error) {
 	params := url.Values{}
-	params.Set("token", c.token)
+	params.Set("token", c.tokenOr(token...))
 	params.Set("user", user)
 	if device != "" {
 		params.Set("device", device)
@@ -756,9 +765,9 @@ func (c *Client) AddGroupUser(ctx context.Context, groupKey, user, device, memo 
 }
 
 // RemoveGroupUser removes a user from a Pushover delivery group.
-func (c *Client) RemoveGroupUser(ctx context.Context, groupKey, user, device string) (*APIResponse, error) {
+func (c *Client) RemoveGroupUser(ctx context.Context, groupKey, user, device string, token ...string) (*APIResponse, error) {
 	params := url.Values{}
-	params.Set("token", c.token)
+	params.Set("token", c.tokenOr(token...))
 	params.Set("user", user)
 	if device != "" {
 		params.Set("device", device)
@@ -771,9 +780,9 @@ func (c *Client) RemoveGroupUser(ctx context.Context, groupKey, user, device str
 }
 
 // EnableGroupUser re-enables a disabled user in a Pushover delivery group.
-func (c *Client) EnableGroupUser(ctx context.Context, groupKey, user, device string) (*APIResponse, error) {
+func (c *Client) EnableGroupUser(ctx context.Context, groupKey, user, device string, token ...string) (*APIResponse, error) {
 	params := url.Values{}
-	params.Set("token", c.token)
+	params.Set("token", c.tokenOr(token...))
 	params.Set("user", user)
 	if device != "" {
 		params.Set("device", device)
@@ -786,9 +795,9 @@ func (c *Client) EnableGroupUser(ctx context.Context, groupKey, user, device str
 }
 
 // DisableGroupUser disables a user in a Pushover delivery group.
-func (c *Client) DisableGroupUser(ctx context.Context, groupKey, user, device string) (*APIResponse, error) {
+func (c *Client) DisableGroupUser(ctx context.Context, groupKey, user, device string, token ...string) (*APIResponse, error) {
 	params := url.Values{}
-	params.Set("token", c.token)
+	params.Set("token", c.tokenOr(token...))
 	params.Set("user", user)
 	if device != "" {
 		params.Set("device", device)

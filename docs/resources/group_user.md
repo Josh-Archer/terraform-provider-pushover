@@ -88,6 +88,7 @@ resource "pushover_group_user" "engineer" {
 
 ### Optional
 
+- `api_token` (String, Sensitive) — Override the provider-level application API token for this resource. Pushover groups belong to the account that owns the token, so set this when the group is owned by a different application or account than the provider token. Changing it updates in place; the group is not touched.
 - `device` (String) — Restrict notifications to this specific device for the user. **(Forces replacement)**
 - `disabled` (Boolean) — Set to `true` to disable notifications without removing the user from the group. Default: `false`.
 - `memo` (String) — A note about this group member (≤ 200 characters).
@@ -109,3 +110,5 @@ terraform import pushover_group_user.mobile_only gYourGroupKey/uYourUserKey/ipho
 ```
 
 After import, run `terraform plan` (or refresh) so the provider can read the remote `disabled` and `memo` values. If the imported user is not currently a member of the group, refresh removes the resource from state and the next plan will propose creating the membership again.
+
+Import reads the group with the provider-level token, because `api_token` is not in state until the next apply. To import a group that the provider token can't read, import with a provider block (or alias) configured with the owning token.
