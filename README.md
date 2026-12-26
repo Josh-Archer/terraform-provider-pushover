@@ -246,6 +246,7 @@ resource "pushover_group_user" "ops_team" {
 | `device`    | string | –        | Restrict to a specific device |
 | `memo`      | string | –        | Note about this member |
 | `disabled`  | bool   | –        | Disable notifications without removing (default: `false`) |
+| `api_token` | string | –        | Per-resource application API token override (sensitive; changing it updates in place) |
 | `id`        | string | computed | `group_key/user_key[/device]` |
 
 ---
