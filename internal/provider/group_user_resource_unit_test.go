@@ -259,6 +259,7 @@ func TestGroupUserResource_Read_RemovesMissingMembership(t *testing.T) {
 			"device":    tftypes.NewValue(tftypes.String, nil),
 			"memo":      tftypes.NewValue(tftypes.String, "note"),
 			"disabled":  tftypes.NewValue(tftypes.Bool, false),
+			"api_token": tftypes.NewValue(tftypes.String, nil),
 		}),
 	}
 
@@ -308,7 +309,8 @@ func TestGroupUserResource_Read_SyncsDisabledDrift(t *testing.T) {
 			"user_key":  tftypes.NewValue(tftypes.String, "uKey"),
 			"device":    tftypes.NewValue(tftypes.String, nil),
 			"memo":      tftypes.NewValue(tftypes.String, "local memo"),
-			"disabled":  tftypes.NewValue(tftypes.Bool, false), // local says enabled
+			"disabled":  tftypes.NewValue(tftypes.Bool, false),
+			"api_token": tftypes.NewValue(tftypes.String, nil), // local says enabled
 		}),
 	}
 
@@ -363,6 +365,7 @@ func TestGroupUserResource_Read_GroupNotFoundRemovesState(t *testing.T) {
 			"device":    tftypes.NewValue(tftypes.String, nil),
 			"memo":      tftypes.NewValue(tftypes.String, nil),
 			"disabled":  tftypes.NewValue(tftypes.Bool, false),
+			"api_token": tftypes.NewValue(tftypes.String, nil),
 		}),
 	}
 
@@ -406,6 +409,7 @@ func TestGroupUserResource_Read_UnrelatedHTTP404RetainsStateWithError(t *testing
 			"device":    tftypes.NewValue(tftypes.String, nil),
 			"memo":      tftypes.NewValue(tftypes.String, nil),
 			"disabled":  tftypes.NewValue(tftypes.Bool, false),
+			"api_token": tftypes.NewValue(tftypes.String, nil),
 		}),
 	}
 
@@ -449,6 +453,7 @@ func TestGroupUserResource_Read_UnrelatedAPIErrorRetainsStateWithError(t *testin
 			"device":    tftypes.NewValue(tftypes.String, nil),
 			"memo":      tftypes.NewValue(tftypes.String, nil),
 			"disabled":  tftypes.NewValue(tftypes.Bool, false),
+			"api_token": tftypes.NewValue(tftypes.String, nil),
 		}),
 	}
 
@@ -507,6 +512,7 @@ func TestGroupUserResource_Update_ReDisablesAfterMemoChange(t *testing.T) {
 			"device":    tftypes.NewValue(tftypes.String, nil),
 			"memo":      tftypes.NewValue(tftypes.String, "new memo"),
 			"disabled":  tftypes.NewValue(tftypes.Bool, true),
+			"api_token": tftypes.NewValue(tftypes.String, nil),
 		}),
 	}
 	state := tfsdk.State{
@@ -518,6 +524,7 @@ func TestGroupUserResource_Update_ReDisablesAfterMemoChange(t *testing.T) {
 			"device":    tftypes.NewValue(tftypes.String, nil),
 			"memo":      tftypes.NewValue(tftypes.String, "old memo"),
 			"disabled":  tftypes.NewValue(tftypes.Bool, true),
+			"api_token": tftypes.NewValue(tftypes.String, nil),
 		}),
 	}
 
@@ -562,6 +569,7 @@ func groupUserCreate(t *testing.T, disabled bool, h http.HandlerFunc) resource.C
 			"device":    tftypes.NewValue(tftypes.String, nil),
 			"memo":      tftypes.NewValue(tftypes.String, nil),
 			"disabled":  tftypes.NewValue(tftypes.Bool, disabled),
+			"api_token": tftypes.NewValue(tftypes.String, nil),
 		}),
 	}
 	resp := resource.CreateResponse{State: tfsdk.State{
