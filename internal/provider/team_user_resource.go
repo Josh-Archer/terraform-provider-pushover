@@ -219,8 +219,16 @@ func (r *TeamUserResource) Create(ctx context.Context, req resource.CreateReques
 	// The add call does not return the user id. The team listing does.
 	teamResp, err := r.client.GetTeam(ctx, token)
 	if err != nil {
-		resp.Diagnostics.AddError("Failed to read team after adding user", err.Error())
-		return
+		// The add already succeeded or adopted an existing member. Keep tracking
+		// that membership with the provisional email ID so refresh can resolve it
+		// and destroy can remove it. Use a warning because an error would mark the
+		// resource tainted, causing the next apply to remove and re-invite the user.
+		resp.Diagnostics.AddWarning(
+			"Failed to read team after adding user",
+			"The user is on the team or has been invited, and the membership was recorded in state with a provisional ID. The next successful refresh resolves it, "+
+				"and destroy removes it. Error: "+err.Error(),
+		)
+		teamResp = &pushover.TeamResponse{}
 	}
 
 	member, found := findTeamUser(teamResp.Users, "", email)
